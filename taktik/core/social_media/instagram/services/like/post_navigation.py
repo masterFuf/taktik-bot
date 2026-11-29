@@ -26,6 +26,11 @@ from taktik.core.social_media.instagram.actions.base.ipc.emitter import IPCEmitt
 if TYPE_CHECKING:
     from loguru import Logger
 
+    from taktik.core.shared.device.facade import BaseDeviceFacade
+    from taktik.core.social_media.instagram.actions.atomic.scroll import ScrollActions
+    from taktik.core.social_media.instagram.ui.selectors.shell.screen_state import DetectionSelectors
+    from taktik.core.social_media.instagram.ui.selectors.surfaces.post.detail import PostSelectors
+
 # Long-run advance mix when browsing a profile's posts. Session memory turns this baseline into
 # short brisk/steady/deliberate bursts instead of an independent 85/15 draw on every post.
 _ADVANCE_MODE_WEIGHTS = (("flick", 0.85), ("drag", 0.15))
@@ -45,7 +50,11 @@ class PostNavigationMixin:
     """
 
     # What the host provides, declared as an interface would be (no value: nothing is shadowed).
+    device: "BaseDeviceFacade"
     logger: "Logger"
+    scroll_actions: "ScrollActions"
+    detection_selectors: "DetectionSelectors"
+    post_selectors: "PostSelectors"
     _behavior_reading_scale: Callable[[str], float]
 
     def _open_entry_post_of_profile(
@@ -193,7 +202,8 @@ class PostNavigationMixin:
             after = read_posts_grid(self.device)
             if after is None or not after.positions:
                 break
-            if after.first > view.first:
+            first_before, first_after = view.first, after.first
+            if first_before is not None and first_after is not None and first_after > first_before:
                 gone += 1
             elif after.positions == view.positions and not after.loading_more:
                 break   # nothing moved and nothing is loading: the end of the grid
