@@ -110,6 +110,7 @@ assets/tesseract/
 
 # Internal agent rules — kept local, NOT in the public repo (docs live in taktik-docs)
 /AGENTS.md
+/CLAUDE.md
 
 # Internal-only audit tool (depends on the private taktik-docs repo) — kept local
 scripts/audits/audit_sqlite_schema_docs.py
