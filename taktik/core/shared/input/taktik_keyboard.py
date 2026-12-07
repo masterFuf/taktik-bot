@@ -125,7 +125,7 @@ def _switch_input_method(device_id: str, ime: str) -> bool:
             # The engine never installs its keyboard: the desktop app does, the command line user must.
             logger.error(
                 f"Taktik Keyboard ({TAKTIK_KEYBOARD_PKG}) is not installed on {device_id}: "
-                f"`adb -s {device_id} install TaktikKeyboard.apk` (see \"Requirements\" in the README)"
+                f"`adb -s {device_id} install ADBKeyboard.apk` (see \"Requirements\" in the README)"
             )
             return False
         logger.warning(f"Android did not select {ime} on {device_id}: {(answer or '').strip() or 'no answer'}")

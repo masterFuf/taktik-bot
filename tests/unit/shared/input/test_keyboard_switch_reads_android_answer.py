@@ -146,7 +146,7 @@ def test_a_phone_without_taktik_keyboard_is_told_what_to_install(monkeypatch):
 
     said = [line for line in lines if line.startswith("ERROR") and "not installed" in line]
     assert len(said) == 1
-    assert kb.TAKTIK_KEYBOARD_PKG in said[0] and "install TaktikKeyboard.apk" in said[0] and "README" in said[0]
+    assert kb.TAKTIK_KEYBOARD_PKG in said[0] and "install ADBKeyboard.apk" in said[0] and "README" in said[0]
 
 
 def test_a_refused_switch_on_a_phone_that_has_the_keyboard_is_not_called_missing(monkeypatch):
