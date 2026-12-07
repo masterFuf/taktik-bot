@@ -127,6 +127,47 @@ def test_a_phone_without_taktik_keyboard_is_not_switched(monkeypatch):
     assert phone.current == GBOARD
 
 
+def _logged():
+    """The lines the keyboard module logs, as "LEVEL message", and the sink to remove afterwards."""
+    lines = []
+    sink = kb.logger.add(lambda message: lines.append(str(message)), level="DEBUG", format="{level} {message}")
+    return lines, sink
+
+
+def test_a_phone_without_taktik_keyboard_is_told_what_to_install(monkeypatch):
+    """The engine does not install its keyboard (the desktop app does): run alone, on a phone that
+    never had it, the log said "Android did not select" and "not activated", never what was missing."""
+    _on(monkeypatch, Android13Phone(installed={GBOARD}))
+    lines, sink = _logged()
+    try:
+        assert kb.activate_taktik_keyboard("4a") is False
+    finally:
+        kb.logger.remove(sink)
+
+    said = [line for line in lines if line.startswith("ERROR") and "not installed" in line]
+    assert len(said) == 1
+    assert kb.TAKTIK_KEYBOARD_PKG in said[0] and "install TaktikKeyboard.apk" in said[0] and "README" in said[0]
+
+
+def test_a_refused_switch_on_a_phone_that_has_the_keyboard_is_not_called_missing(monkeypatch):
+    _on(monkeypatch, Android13Phone(installed={GBOARD, TAKTIK}, stays_on=GBOARD))
+    lines, sink = _logged()
+    try:
+        assert kb.activate_taktik_keyboard("4a") is False
+    finally:
+        kb.logger.remove(sink)
+
+    assert not [line for line in lines if "not installed" in line]
+
+
+def test_android_s_unknown_input_method_is_read_on_both_androids():
+    assert kb._android_does_not_know(ANSWERS["ime_set_absent"], RECORDED_ABSENT) is True
+    assert kb._android_does_not_know(ANSWERS_ANDROID9["ime_set_absent"], RECORDED_ABSENT) is True
+    assert kb._android_does_not_know(ANSWERS["ime_set_taktik"], TAKTIK) is False
+    assert kb._android_does_not_know(ANSWERS_ANDROID9["ime_set_taktik"], TAKTIK) is False
+    assert kb._android_does_not_know("", TAKTIK) is False
+
+
 def test_the_unchecked_typing_types_nothing_on_a_phone_without_taktik_keyboard(monkeypatch):
     """`type_text` (a caption, a signup field) is not read back: it trusted this answer."""
     phone = _on(monkeypatch, Android13Phone(installed={GBOARD}))
