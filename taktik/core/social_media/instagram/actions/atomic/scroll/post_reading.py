@@ -180,7 +180,6 @@ class PostReadingMixin:
                 best = (vis_h, (l, t, r, b), node.get("text") or "", int(ml.group(2)))
         if best is None:
             return False
-        l, t, r, b = best[1]
         # What the way back checks against: the caption, recognised by its text, and where it sat;
         # the post's header too, for when the caption is off screen.
         prefix = self._caption_anchor_text(best[2])
@@ -190,9 +189,7 @@ class PostReadingMixin:
             "header": window["header_desc"] if window is not None else "",
             "header_top": window["header_bounds"][1] if window is not None else None,
         } if prefix else None
-        x = random.randint(min(l + 1, r), max(l + 1, r - 1))
-        y = random.randint(min(t + 1, b), max(t + 1, b - 1))
-        self.device.click_coordinates(x, y)
+        x, y = self._tap_inside(best[1])
         self.logger.debug(f"📖 expanded truncated caption at ({x},{y})")
         # The expanded text usually runs below the fold (the expander sat low). Scroll a little to
         # read it, like a human reading on (gentle, smooth), instead of "opening" a caption nobody
@@ -201,6 +198,14 @@ class PostReadingMixin:
         time.sleep(random.uniform(0.4, 0.8))   # let it expand + a beat before reading
         self._last_reveal_scroll_px = self._reveal_expanded_caption()
         return True
+
+    def _tap_inside(self, bounds: tuple) -> tuple:
+        """Tap a random point inside `bounds` (left, top, right, bottom), off its rim; the point."""
+        left, top, right, bottom = bounds
+        x = random.randint(min(left + 1, right), max(left + 1, right - 1))
+        y = random.randint(min(top + 1, bottom), max(top + 1, bottom - 1))
+        self.device.click_coordinates(x, y)
+        return x, y
 
     def _reading_drag_up(self) -> int:
         """One reading drag: the content lifted by 20 to 30 % of the screen, slowly (1:1, no coast),
@@ -624,7 +629,10 @@ class PostReadingMixin:
         excluded terms of the account are checked on it. Adds `reframed`: False when the reading moved
         the post and the screen never showed it back (nothing should then act on this screen), and
         `post_end_seen`: True when the post was seen down to its end, on screen or by the reading (an
-        empty caption is then no caption). None when no post is framed."""
+        empty caption is then no caption).
+
+        With no post framed, the full-screen Reel viewer's caption is read
+        (`_read_viewer_caption`). None when the screen shows neither."""
         self._last_reveal_scroll_px = 0
         self.expand_caption_if_truncated()
         reframed = True
@@ -633,12 +641,84 @@ class PostReadingMixin:
             reframed = self._reframe_post_after_reading(reveal_px)
             self._last_reveal_scroll_px = 0
         context = self.framed_post_context()
-        if context is not None:
-            context["reframed"] = reframed
-            context["post_end_seen"] = context["post_ends_on_screen"]
-            if reframed and self._caption_is_under_the_screen(context):
-                self._read_caption_under_the_screen(context)
+        if context is None:
+            return self._read_viewer_caption()
+        context["reframed"] = reframed
+        context["post_end_seen"] = context["post_ends_on_screen"]
+        if reframed and self._caption_is_under_the_screen(context):
+            self._read_caption_under_the_screen(context)
         return context
+
+    def _viewer_caption(self, root) -> Optional[dict]:
+        """The caption the full-screen Reel viewer shows, from one dump: `caption_text` (the longest
+        description inside the viewer's caption, collapsed on one line or expanded), its
+        `caption_bounds`, and the `author` label. None when the screen shows no viewer caption."""
+        if root is None:
+            return None
+        author, caption = "", None
+        for node in root.iter():
+            short = node.get("resource-id", "").rsplit("/", 1)[-1]
+            if short == FS.clips_author_id:
+                author = (node.get("text") or "").strip()
+            elif short == FS.clips_caption_id:
+                caption = node
+        if caption is None:
+            return None
+        text, bounds = "", None
+        for inner in caption.iter():
+            described = inner.get("content-desc") or ""
+            inner_bounds = self._node_bounds(inner)
+            if inner_bounds and len(described) > len(text):
+                text, bounds = described, inner_bounds
+        if bounds is None:
+            return None
+        return {"author": author, "caption_text": text, "caption_bounds": bounds}
+
+    def _read_viewer_caption(self) -> Optional[dict]:
+        """The caption of the Reel the full-screen viewer shows, read whole: a collapsed caption is
+        tapped (it expands in place, its whole text in its description), read, then tapped again,
+        which collapses it. The same keys as a framed post's context, with no `header_desc`: the
+        viewer frames no post of a list.
+
+        Each tap is followed by a look at the screen. A tap that takes the caption away (on some
+        versions it opens the comments sheet over the Reel) is backed out of once, and the caption
+        stays truncated: not read. `reframed` is False when the screen does not show the same Reel
+        back, and nothing should then act on it. None when the screen shows no viewer caption."""
+        shown = self._viewer_caption(self._dump_root())
+        if shown is None:
+            return None
+        context = {
+            "header_desc": None, "author": shown["author"], "caption_text": shown["caption_text"],
+            "reframed": True, "post_ends_on_screen": True, "post_end_seen": True,
+        }
+        if not clean_post_caption(shown["caption_text"]).truncated:
+            return context
+        self._tap_inside(shown["caption_bounds"])
+        time.sleep(random.uniform(0.4, 0.8))
+        expanded = self._viewer_caption(self._dump_root())
+        if expanded is None:
+            self.logger.warning("The tap on the Reel's caption took it off the screen: going back, caption not read")
+            self.device.press_back()
+            time.sleep(random.uniform(0.6, 1.0))
+            context["reframed"] = self._same_viewer_caption(shown)
+            return context
+        collapsed_start = self._caption_anchor_text(shown["caption_text"])
+        if expanded["author"] != shown["author"] or not expanded["caption_text"].startswith(collapsed_start):
+            context["reframed"] = False
+            return context
+        if clean_post_caption(expanded["caption_text"]).truncated:
+            return context   # the tap did not expand it: left as it is, not read
+        context["caption_text"] = expanded["caption_text"]
+        self.logger.debug(f"📖 expanded the Reel's caption ({len(expanded['caption_text'])} chars), collapsing it back")
+        self._tap_inside(expanded["caption_bounds"])
+        time.sleep(random.uniform(0.4, 0.8))
+        context["reframed"] = self._same_viewer_caption(shown)
+        return context
+
+    def _same_viewer_caption(self, shown: dict) -> bool:
+        """True when the screen shows the viewer's caption as `shown` read it (same Reel, collapsed)."""
+        now = self._viewer_caption(self._dump_root())
+        return now is not None and now["caption_text"] == shown["caption_text"]
 
     def _caption_is_under_the_screen(self, context: dict) -> bool:
         """True when the framed post's caption cannot be read where the post sits: the post runs
