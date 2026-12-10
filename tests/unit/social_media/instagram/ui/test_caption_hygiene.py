@@ -40,6 +40,27 @@ def test_prose_first_word_is_never_eaten():
     assert got.text.startswith("incroyable")
 
 
+def test_an_ellipsis_the_author_wrote_is_not_a_truncation():
+    # Measured on 2026-12-10 on real screens of Instagram 410: the 51 truncated captions all end with
+    # the expander (« … plus », « … more »), and captions shown whole end with the three dots their
+    # author typed. Those were judged truncated, and an account with post terms left the post out.
+    expanded = clean_post_caption("lea.demo La suite arrive demain... moins", author_hint="lea.demo")
+    never_truncated = clean_post_caption("lea.demo La suite arrive demain...", author_hint="lea.demo")
+
+    assert not expanded.truncated and expanded.text == "La suite arrive demain..."
+    assert not never_truncated.truncated
+
+
+def test_an_expanded_caption_is_whole_whatever_it_ends_with():
+    assert not clean_post_caption("lea.demo La suite arrive demain… moins", author_hint="lea.demo").truncated
+
+
+def test_the_ellipsis_instagram_cuts_a_caption_with_still_says_truncated():
+    assert clean_post_caption("lea.demo La suite arrive… plus", author_hint="lea.demo").truncated
+    # The cut without its expander word (not seen on 410): the caption is not taken as whole.
+    assert clean_post_caption("lea.demo La suite arrive…", author_hint="lea.demo").truncated
+
+
 def test_dot_run_caption_has_no_substance():
     got = clean_post_caption("_jimmy_demo ....", author_hint="_jimmy_demo")
     assert got.mangled
