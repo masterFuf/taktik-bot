@@ -355,9 +355,10 @@ class PostReadingMixin:
             offset = None
             for attempt in range(_REFRAME_CHECKS + 1):
                 offset = self._read_post_offset(anchor)
-                if attempt == 0 and offset is not None and offset > tolerance_px:
+                if attempt == 0 and offset is not None and offset > anchor.get("sat_gap", 0) + tolerance_px:
                     # Reading only lifts a post: seen lower than it sat before any way back, this
                     # is another post with the same description (the next one, same author and day).
+                    # `sat_gap`: how far above where the post sat the way back aims.
                     offset = None
                 if offset is not None and -tolerance_px <= offset < max(tolerance_px, floor_px):
                     self.logger.debug(f"📐 reframed post after reading ({offset:+d}px)")
@@ -581,7 +582,8 @@ class PostReadingMixin:
         mid-scroll): the caller must then treat the screen as UNFRAMED and not pretend.
         Keys: header_desc, author, header_bounds, buttons_bounds, caption_text,
         caption_bounds, window_bottom, post_ends_on_screen (the next post's header is on screen:
-        an empty caption is then no caption, not one under the bottom of the screen).
+        an empty caption is then no caption, not one under the bottom of the screen), list_top (where
+        a header starts to hide under the top of the list).
         """
         root = root if root is not None else self._dump_root()
         if root is None:
@@ -604,6 +606,7 @@ class PostReadingMixin:
             "caption_bounds": caption_bounds,
             "window_bottom": window["window_bottom"],
             "post_ends_on_screen": window["post_ends_on_screen"],
+            "list_top": window["list_top"],
         }
 
     def _tallest_caption(self, captions: list) -> tuple:
@@ -786,9 +789,10 @@ class PostReadingMixin:
 
     def _read_caption_under_the_screen(self, context: dict) -> None:
         """Lift the framed post until its caption, or its end, shows; read the caption whole (a
-        truncated one expanded); bring the post back where it sat. `context` (the framed post's, read
-        before the lift) gets what was read: `caption_text`, `post_end_seen`, and `reframed` False
-        when the framed post is not the read one, back where it sat.
+        truncated one expanded); bring the post back down until its header sits just under the top
+        of the list (`_way_back_top`). `context` (the framed post's, read before the lift) gets what
+        was read: `caption_text`, `post_end_seen`, and `reframed` False when the framed post is not
+        the read one, back where the way back aimed.
 
         Each step looks at the screen (`_lifted_post_zone`): nothing is read from a zone that cannot
         be told to be this post's."""
@@ -824,11 +828,13 @@ class PostReadingMixin:
         # The way back is checked on the post's header, by its place: its caption was not on screen
         # where it sat, and its description may be gone by now.
         within = self._lifted_tolerance_px(lifted_px)
+        back_top = self._way_back_top(header_top, lifted_px, context["list_top"])
         self._reading_anchor = {"caption": "", "top": None, "header": identity,
-                                "header_top": header_top, "header_within": within}
-        back = self._reframe_post_after_reading(lifted_px)
+                                "header_top": back_top, "header_within": within,
+                                "sat_gap": header_top - back_top}
+        back = self._reframe_post_after_reading(back_top - (header_top - lifted_px))
         after = self.framed_post_context() if back else None
-        if (after is None or abs(after["header_bounds"][1] - header_top) > within
+        if (after is None or abs(after["header_bounds"][1] - back_top) > within
                 or not self._descriptions_agree(after["header_desc"], identity)):
             context["reframed"] = False
             return
@@ -837,6 +843,21 @@ class PostReadingMixin:
         context["post_end_seen"] = end_seen
         if caption_text is not None:
             context["caption_text"] = caption_text
+
+    def _header_margin_under_top_px(self) -> float:
+        """How far under the top of the list a post's header is left when its button row is brought
+        on screen: low enough to be read, high enough for the row of a post shorter than the list."""
+        return random.uniform(*_SHOW_BUTTONS_HEADER_MARGIN_H) * self.screen_height
+
+    def _way_back_top(self, header_top: int, lifted_px: int, list_top: int) -> int:
+        """Where a post lifted by `lifted_px` to read its caption is brought back to (the top of its
+        header): just under the top of the list, as a like would lift it to show its button row
+        (`show_framed_post_buttons`). Its row and its caption stay on screen. Brought back where it
+        sat, a tall video had its row under the bottom again, and the like dragged it up again: 1.5
+        to 2 s a like on a Pixel 3a, measured on a run of 2026-12-10. A post the lift left with its
+        header still under that line stays where it is (no gesture); none goes lower than it sat."""
+        under_top = int(list_top + self._header_margin_under_top_px())
+        return min(header_top, max(under_top, header_top - lifted_px))
 
     def _scan_post_rows(self, root) -> dict:
         """What one dump shows of the posts of a feed-style list: the bars that bound it, each
@@ -1087,7 +1108,7 @@ class PostReadingMixin:
         if floor_px > room_px:
             report["reason"] = "header_at_top"
             return report
-        lift_px = header_top - list_top - random.uniform(*_SHOW_BUTTONS_HEADER_MARGIN_H) * h
+        lift_px = header_top - list_top - self._header_margin_under_top_px()
         # Under the floor the drag travels at least the floor: a travel drawn between the floor and
         # the room, never the floor itself every time.
         travel_px = lift_px if lift_px >= floor_px else random.uniform(floor_px, room_px)
