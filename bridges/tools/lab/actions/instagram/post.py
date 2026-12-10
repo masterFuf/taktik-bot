@@ -165,8 +165,8 @@ def navigate_next(a, p):
 
 @action("post.like_target")
 def like_target(a, p):
-    """Where a like of the framed post would go, without liking: its media (double tap) and the
-    heart of its own row, read by the production like (`LikeOrchestration._framed_like_target`,
+    """Where a like of the framed post would go, without liking: its media (double tap, never
+    played on a video) and the heart of its own row, read by the production like (`LikeOrchestration._framed_like_target`,
     `PostReadingMixin.framed_post_like_target`). When that heart is off the screen, the like first
     tries to bring its row up (`post.show_framed_buttons`)."""
     target = a.like._framed_like_target()
@@ -183,7 +183,9 @@ def like_target(a, p):
     region = a.like._double_tap_region(target["media"]) if target.get("media") else None
     return {
         "success": True,
-        "message": (f"{target.get('identity')} | double tap {region} | coeur {target.get('heart')} | "
+        "message": (f"{target.get('identity')} | "
+                    f"{'video : coeur seul' if target.get('video') else f'double tap {region}'} | "
+                    f"coeur {target.get('heart')} | "
                     f"deja aime={target.get('liked')}"),
         "details": {**target, "double_tap_region": region},
     }

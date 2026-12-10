@@ -840,12 +840,12 @@ class PostReadingMixin:
 
     def _scan_post_rows(self, root) -> dict:
         """What one dump shows of the posts of a feed-style list: the bars that bound it, each
-        post's header, button row, heart, counters, author line and caption, with their bounds.
+        post's header, button row, heart, counters, author line, caption and video, with their bounds.
         Read once, then cut into the framed post's window (`_framed_window`) or into the zone of a
         post lifted for its reading (`_lifted_post_zone`)."""
         top_limit, bottom_limit = 0, int(self.screen_height)
         list_bounds = None
-        headers, buttons, captions, counters, hearts, names = [], [], [], [], [], []
+        headers, buttons, captions, counters, hearts, names, videos = [], [], [], [], [], [], []
         for node in root.iter():
             bounds = self._node_bounds(node)
             if not bounds:
@@ -873,6 +873,9 @@ class PostReadingMixin:
             if short == FS.like_button_id:
                 hearts.append((bounds, is_liked_heart(node.get("selected"), node.get("content-desc"))))
                 continue
+            if short in FS.video_ids:
+                videos.append(bounds)
+                continue
             text = node.get("text") or ""
             if node.tag == FS.caption_layout_class:
                 if text:
@@ -883,7 +886,7 @@ class PostReadingMixin:
         return {
             "top_limit": top_limit, "bottom_limit": bottom_limit, "list_bounds": list_bounds,
             "headers": headers, "buttons": buttons, "captions": captions,
-            "counters": counters, "hearts": hearts, "names": names,
+            "counters": counters, "hearts": hearts, "names": names, "videos": videos,
         }
 
     def _framed_window(self, root) -> Optional[dict]:
@@ -950,6 +953,10 @@ class PostReadingMixin:
             "heart_bounds": heart[0] if heart else None,
             "heart_liked": heart[1] if heart else None,
             "media_bounds": media_bounds,
+            # A video plays between the header and the row: its container reaches into the media
+            # (the next post's starts at that post's header, below this window).
+            "media_is_video": media_bounds is not None and any(
+                v[1] < media_bounds[3] and media_bounds[1] < v[3] for v in rows["videos"]),
         }
 
     @staticmethod
@@ -998,7 +1005,8 @@ class PostReadingMixin:
 
         On a list of posts (a profile's posts, the feed, a hashtag), the post is the framed one,
         whose header (`header`, its bounds) gives the identity the guards check: `media` is its
-        media between its header and its button row (for a double tap), `heart` the like button of
+        media between its header and its button row (for a double tap), `video` whether a video plays
+        there (a video is liked by its heart: `LikeOrchestration._like_framed_post`), `heart` the like button of
         that row and `liked` its state. Both are None unless that heart is on screen: the post
         above can fill most of the screen with its media and its heart, and nothing may then be
         liked there (`PostReadingMixin.show_framed_post_buttons` can bring the row up first).
@@ -1018,13 +1026,14 @@ class PostReadingMixin:
             return {"list": True, "identity": window["header_desc"] if window is not None else None,
                     "header": window["header_bounds"] if window is not None else None,
                     "row": window["buttons_bounds"] if window is not None else None,
-                    "media": None, "heart": None, "liked": None}
+                    "media": None, "video": False, "heart": None, "liked": None}
         return {
             "list": True,
             "identity": window["header_desc"],
             "header": window["header_bounds"],
             "row": window["buttons_bounds"],
             "media": window["media_bounds"],
+            "video": window["media_is_video"],
             "heart": window["heart_bounds"],
             "liked": window["heart_liked"],
         }

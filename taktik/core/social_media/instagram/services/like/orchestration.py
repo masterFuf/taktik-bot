@@ -554,7 +554,9 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
 
     def _like_framed_post(self, target: Dict[str, Any], record_as: Optional[str]) -> FramedLike:
         """Like the framed post of a list, and nothing else: a double tap on its media or a tap on
-        the heart of its own row, the gesture a human alternates (`should_double_tap_like`). The
+        the heart of its own row, the gesture a human alternates (`should_double_tap_like`). A
+        video is liked by its heart only: once it has played a few seconds, a double tap on it
+        opens the full-screen viewer instead of liking, far more often than the heart misses. The
         heart is what says whether the like took, so it must be on screen: when the row runs under
         the bottom, a short drag brings it up first (`_show_framed_post_heart`), and no like when
         it cannot, or when the post is no longer the same. One gesture per like: what its heart then
@@ -569,7 +571,8 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
             self.logger.debug("Post already liked")
             return FramedLike.ALREADY_LIKED
 
-        if should_double_tap_like() and target.get("media") is not None:
+        on_image = target.get("media") is not None and not target.get("video")
+        if on_image and should_double_tap_like():
             self.device.human_double_tap(self._double_tap_region(target["media"]))
             how = "image double-tap"
         else:
