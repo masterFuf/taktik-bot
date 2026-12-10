@@ -45,6 +45,7 @@ class _CommentOnlyHarness:
         _username,
         _custom_comments,
         _config,
+        post_checked=None,
     ):
         self.sequences.append(sequence)
         return False, next(self._comment_results)

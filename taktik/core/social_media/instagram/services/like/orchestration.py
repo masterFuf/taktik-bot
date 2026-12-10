@@ -7,6 +7,7 @@ from loguru import logger
 
 from taktik.core.social_media.instagram.actions.base.base_business import BaseBusinessAction
 from taktik.core.social_media.instagram.actions.base.base_business.term_exclusion import (
+    PostVerdict,
     check_post_terms,
     still_the_post_checked,
 )
@@ -358,11 +359,16 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
                     and comment_attempts < 3
                 )
 
-                if (do_like_this or do_comment_this) and not check_post_terms(self, author_hint=username).allowed:
-                    # Left out for the account's excluded terms (said on the `term_exclusion` line):
-                    # neither liked nor commented, and no like the screen refused.
-                    stats['posts_excluded'] += 1
-                    do_like_this = do_comment_this = False
+                # The account's excluded terms, read once for this post: its like acts on this
+                # verdict (`like_current_post`), without a second reading of the caption.
+                post_checked = None
+                if do_like_this or do_comment_this:
+                    post_checked = check_post_terms(self, author_hint=username)
+                    if not post_checked.allowed:
+                        # Left out (said on the `term_exclusion` line): neither liked nor commented,
+                        # and no like the screen refused.
+                        stats['posts_excluded'] += 1
+                        do_like_this = do_comment_this = False
 
                 if do_like_this or do_comment_this:
                     already_liked = self._is_post_already_liked() if do_like_this else False
@@ -382,7 +388,7 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
                         sequence = plan_engagement_sequence(do_like_this, do_comment_this)
                         self.logger.debug(f"Post #{posts_seen}: engagement pattern {sequence}")
                         liked_ok, commented_ok = self._run_engagement_sequence(
-                            sequence, username, custom_comments, config
+                            sequence, username, custom_comments, config, post_checked=post_checked
                         )
                         if do_like_this and not liked_ok:
                             stats['likes_refused'] += 1
@@ -450,7 +456,8 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
                 pass
             return stats
 
-    def like_current_post(self, record_as: Optional[str] = None) -> FramedLike:
+    def like_current_post(self, record_as: Optional[str] = None,
+                          post_checked: Optional[PostVerdict] = None) -> FramedLike:
         """Like the post on screen, and say what the like did: LIKED (liked now), ALREADY_LIKED
         (its heart was on already: no gesture) or NOT_LIKED. A caller counts a like on LIKED
         only: an already-liked post is no like given.
@@ -462,10 +469,12 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
         post is never recorded. On a list, the framed post only.
 
         The account's excluded terms first (`term_exclusion.check_post_terms`): a post they leave
-        out is EXCLUDED, said on the `term_exclusion` line, and nothing is tapped.
+        out is EXCLUDED, said on the `term_exclusion` line, and nothing is tapped. `post_checked` is
+        the verdict a caller already made on this post (the walk of a profile's posts): the caption
+        is not read again, and on a list the like still goes to the post it was made on only.
         """
         try:
-            verdict = check_post_terms(self, author_hint=record_as)
+            verdict = post_checked if post_checked is not None else check_post_terms(self, author_hint=record_as)
             if not verdict.allowed:
                 return FramedLike.EXCLUDED
             # A list of posts first: its readers need no like button on screen, and the framed
@@ -714,7 +723,8 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
             self.logger.debug(f"Post identity unreadable: {exc}")
             return ""
 
-    def _run_engagement_sequence(self, sequence, username, custom_comments, config) -> tuple:
+    def _run_engagement_sequence(self, sequence, username, custom_comments, config,
+                                 post_checked: Optional[PostVerdict] = None) -> tuple:
         """Execute the ordered engagement steps (read / like / comment) for one post.
 
         A failed like aborts the rest. CRUCIALLY: reading a description can scroll the
@@ -723,7 +733,8 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
         without it, pattern E (read→comment→like) could post a comment on the wrong post.
         On drift we abort the post's sequence rather than act on the wrong post.
 
-        A post the account's excluded terms leave out at its like gets no comment either."""
+        A post the account's excluded terms leave out at its like gets no comment either.
+        `post_checked` is the walk's verdict on this post, given to its like."""
         liked = commented = False
         sig_before_read = None   # set after a read → the next action must re-verify identity
         frame_lost = False       # the read moved the post and could not bring it back
@@ -741,7 +752,7 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
                         break
                     sig_before_read = None   # confirmed once; our own like changes the count
                 if step == 'like':
-                    outcome = self.like_current_post()
+                    outcome = self.like_current_post(post_checked=post_checked)
                     if outcome is FramedLike.EXCLUDED:
                         break
                     # Only a like given now is counted: an already-liked post is no like of this

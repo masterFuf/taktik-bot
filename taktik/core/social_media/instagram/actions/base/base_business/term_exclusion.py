@@ -38,6 +38,13 @@ from taktik.core.social_media.instagram.actions.base.ipc.emitter import IPCEmitt
 from taktik.core.social_media.instagram.ui.caption_hygiene import clean_post_caption
 
 
+# Why a caption counts as not read (`PostVerdict.unread`), as the log says it.
+UNREAD_NO_POST_FRAMED = "no post framed (full-screen viewer, or mid-scroll)"
+UNREAD_POST_NOT_BACK = "the reading moved the post and the screen did not show it back"
+UNREAD_STILL_TRUNCATED = "its caption is still truncated"
+UNREAD_NOT_FOUND = "no caption shown, and the post was not seen down to its end"
+
+
 @dataclass(frozen=True)
 class PostVerdict:
     """What the excluded terms say of the framed post.
@@ -48,6 +55,7 @@ class PostVerdict:
     author    the post's author as read on its header, else the caller's
     identity  the framed post the reading was made on (its header's description): the gesture that
               follows acts only on this same post; None when no post was read
+    unread    why a caption counts as not read (one of the `UNREAD_*` below), for the log only
     """
 
     reason: Optional[str] = None
@@ -55,6 +63,7 @@ class PostVerdict:
     place: Optional[str] = None
     author: Optional[str] = None
     identity: Optional[str] = None
+    unread: Optional[str] = None
 
     @property
     def allowed(self) -> bool:
@@ -117,13 +126,17 @@ def post_verdict(
             return PostVerdict(EXCLUDED_TERM, term, USERNAME, author, identity)
     if not terms.post_terms:
         return PostVerdict(author=author, identity=identity)
-    if context is None or context.get("reframed") is False:
-        return PostVerdict(POST_CAPTION_UNREAD, author=author)
+    if context is None:
+        return PostVerdict(POST_CAPTION_UNREAD, author=author, unread=UNREAD_NO_POST_FRAMED)
+    if context.get("reframed") is False:
+        return PostVerdict(POST_CAPTION_UNREAD, author=author, unread=UNREAD_POST_NOT_BACK)
     raw = context.get("caption_text") or ""
     cleaned = clean_post_caption(raw, author_hint=author)
     seen_whole = context.get("post_ends_on_screen") or context.get("post_end_seen")
-    if cleaned.truncated or (not raw and not seen_whole):
-        return PostVerdict(POST_CAPTION_UNREAD, author=author, identity=identity)
+    if cleaned.truncated:
+        return PostVerdict(POST_CAPTION_UNREAD, author=author, identity=identity, unread=UNREAD_STILL_TRUNCATED)
+    if not raw and not seen_whole:
+        return PostVerdict(POST_CAPTION_UNREAD, author=author, identity=identity, unread=UNREAD_NOT_FOUND)
     term = term_starting_a_word(cleaned.text, terms.post_terms)
     if term is not None:
         return PostVerdict(POST_EXCLUDED_TERM, term, CAPTION, author, identity)
@@ -141,7 +154,10 @@ def judge_post(host: Any, context: Optional[Mapping[str, Any]], terms: ExcludedT
         return verdict
     who = f"@{verdict.author}" if verdict.author else "a post"
     if reason == POST_CAPTION_UNREAD:
-        _log_of(host).warning(f"🚫 Post of {who} left out: its caption could not be read, and the account has post terms")
+        _log_of(host).warning(
+            f"🚫 Post of {who} left out: its caption could not be read ({verdict.unread}), "
+            "and the account has post terms"
+        )
     else:
         _log_of(host).info(f"🚫 Post of {who} left out: excluded term \"{verdict.term}\" in its {verdict.place}")
     IPCEmitter.emit_term_exclusion(reason, verdict.author, verdict.term, verdict.place)

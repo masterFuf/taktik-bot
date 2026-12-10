@@ -32,7 +32,7 @@ class _Host(LikeOrchestration):
     def _read_post_description(self):
         self.calls.append('read')
 
-    def like_current_post(self):
+    def like_current_post(self, post_checked=None):
         self.calls.append('like')
         return FramedLike.LIKED if self._like_ok else FramedLike.NOT_LIKED
 

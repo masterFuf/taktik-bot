@@ -90,6 +90,46 @@ def test_without_terms_the_like_reads_nothing_more(said):
     assert said == []
 
 
+def _reading_counted(like):
+    """The readings of the framed caption made from now on, counted in the list returned."""
+    readings = []
+    read = like.scroll_actions.read_framed_caption
+    like.scroll_actions.read_framed_caption = lambda: readings.append("read") or read()
+    return readings
+
+
+def test_a_post_already_checked_is_liked_without_a_second_reading(said):
+    # Measured on 2026-12-09 over 15 runs of an account with post terms: the walk of a profile's posts
+    # read each caption for its terms, then the like read it again (about two seconds a like, and a
+    # second lift of a post without caption).
+    phone, like = _like(ExcludedTerms(post_terms=("ame_11",)))
+    readings = _reading_counted(like)
+    verdict = term_exclusion.check_post_terms(like, author_hint="name_4")
+
+    liked, _commented = like._run_engagement_sequence(("like",), "name_4", None, {}, post_checked=verdict)
+
+    assert liked is True
+    assert readings == ["read"], "the caption was read again at the like"
+    assert [kind for kind, _x, _y in phone.taps] == ["tap"]
+
+
+def test_a_like_refuses_a_post_that_is_not_the_one_checked(said):
+    phone, like = _like(ExcludedTerms(post_terms=("ame_11",)))
+    verdict = term_exclusion.PostVerdict(author="name_4", identity="another post")
+
+    assert like.like_current_post(record_as="name_4", post_checked=verdict) is FramedLike.NOT_LIKED
+    assert phone.taps == [], "a post whose caption was not checked was touched"
+
+
+def test_a_post_checked_and_left_out_is_not_liked(said):
+    phone, like = _like(ExcludedTerms(post_terms=("name_11",)))
+    verdict = term_exclusion.check_post_terms(like, author_hint="name_4")
+
+    assert like.like_current_post(record_as="name_4", post_checked=verdict) is FramedLike.EXCLUDED
+    assert phone.taps == []
+    assert said == [(POST_EXCLUDED_TERM, "name_4", "name_11", CAPTION)], "the post left out was said twice"
+
+
 def _comment(terms: ExcludedTerms):
     phone = ProfilePostsPhone(screen=WHOLE_POST, height=PIXEL_3A_H, likes_on_tap=True)
     like = like_on_phone(phone)

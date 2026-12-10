@@ -17,6 +17,9 @@ from taktik.core.shared.diagnostics import like_confirmation, run_halt
 from taktik.core.social_media.instagram.services.like.orchestration import LikeOrchestration
 
 TO_LEAVE = like_confirmation.UNCONFIRMED_LIKES_BEFORE_LEAVING
+VERDICT = type("Verdict", (), {"allowed": True})()
+# The verdict each engagement of the last walk was given.
+GIVEN = []
 
 
 def _walk(monkeypatch, like_shows):
@@ -43,8 +46,11 @@ def _walk(monkeypatch, like_shows):
     advances = []
     host._advance_or_exit_reel = lambda *_args, **_kwargs: advances.append(True) or True
 
-    def engagement(*_args, **_kwargs):
+    GIVEN.clear()
+
+    def engagement(*_args, **kwargs):
         played.append(True)
+        GIVEN.append(kwargs.get("post_checked"))
         shows = like_shows(len(played))
         if shows is None:
             return False, False
@@ -59,7 +65,7 @@ def _walk(monkeypatch, like_shows):
     monkeypatch.setattr(like_method.random, "random", lambda: 0.0)
     monkeypatch.setattr(post_navigation, "content_dwell", lambda _prose: 0.0)
     monkeypatch.setattr(module, "plan_engagement_sequence", lambda *_args: ("like",))
-    monkeypatch.setattr(module, "check_post_terms", lambda *_args, **_kwargs: type("Verdict", (), {"allowed": True})())
+    monkeypatch.setattr(module, "check_post_terms", lambda *_args, **_kwargs: VERDICT)
     stats = host.like_posts_with_sequential_scroll("target", max_likes=5, profile_data={"posts_count": 30})
     return stats, len(advances)
 
@@ -102,3 +108,10 @@ def test_profiles_left_one_after_the_other_stop_the_run(monkeypatch):
         _walk(monkeypatch, like_shows=lambda _post: False)
 
     assert run_halt.arret_demande()["code"] == run_halt.LIKE_UNCONFIRMED
+
+
+def test_the_walk_gives_its_verdict_on_the_post_to_the_gestures(monkeypatch):
+    # The caption is read once a post: the like and the comment act on the walk's verdict.
+    _walk(monkeypatch, like_shows=lambda _post: True)
+
+    assert GIVEN and all(verdict is VERDICT for verdict in GIVEN)

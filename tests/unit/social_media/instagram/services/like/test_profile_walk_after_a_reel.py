@@ -226,7 +226,7 @@ def _walker(monkeypatch, profile, session, liked_positions):
     host._is_post_already_liked = lambda: profile.current in profile.liked
     engaged = []
 
-    def engage(_sequence, *_args):
+    def engage(_sequence, *_args, **_kwargs):
         engaged.append(profile.current)
         return profile.like(), False
 
