@@ -105,12 +105,29 @@ def _android_selected(answer: Optional[str], ime: str) -> bool:
     return any(line.split()[:4] == expected for line in (answer or "").splitlines())
 
 
+def _android_does_not_know(answer: Optional[str], ime: str) -> bool:
+    """Does Android's answer to `ime set <ime>` say the phone has no such input method?
+
+    Pixel 4a (Android 13): "Unknown input method <ime> cannot be selected for user #0". Blackview
+    A80 Pro (Android 9): a Java exception, "Unknown id: <ime>". Any other refusal (a phone that
+    answers nothing, an adb error) is not an absence.
+    """
+    return any("Unknown" in line and ime in line for line in (answer or "").splitlines())
+
+
 def _switch_input_method(device_id: str, ime: str) -> bool:
     """Make `ime` the phone's input method. True only when Android says it selected it AND the
     phone's input method then reads `ime`; otherwise the log says what Android answered, or
     which input method the phone is on."""
     answer = run_adb_shell(device_id, f"ime set {ime}")
     if not _android_selected(answer, ime):
+        if ime == TAKTIK_KEYBOARD_IME and _android_does_not_know(answer, ime):
+            # The engine never installs its keyboard: the desktop app does, the command line user must.
+            logger.error(
+                f"Taktik Keyboard ({TAKTIK_KEYBOARD_PKG}) is not installed on {device_id}: "
+                f"`adb -s {device_id} install ADBKeyboard.apk` (see \"Requirements\" in the README)"
+            )
+            return False
         logger.warning(f"Android did not select {ime} on {device_id}: {(answer or '').strip() or 'no answer'}")
         return False
     current = _read_default_ime(device_id)

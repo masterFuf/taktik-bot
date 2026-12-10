@@ -188,6 +188,17 @@ The command line reference (parameters, AI key, one example per workflow) is in 
 - An **Android** phone reachable by **ADB** (the phones TAKTIK is tested on: [Tested on](#tested-on))
 - **Instagram** and/or **TikTok** installed, in a version listed in [COMPATIBILITY.md](COMPATIBILITY.md)
 - **Python 3.10+** for the command line
+- **The ADB keyboard** the bot types through, package `com.alexal1.adbkeyboard`. The desktop app installs
+  it on the phone by itself; for the command line, install it once:
+
+  ```bash
+  adb install ADBKeyboard.apk
+  ```
+
+  The APK is [ADBKeyboard.apk](https://github.com/alexal1/Insomniac/raw/master/insomniac/assets/ADBKeyboard.apk) (version 3.0.2), from the
+  [Insomniac](https://github.com/alexal1/Insomniac) project by Alexander Mishchenko, MIT licence. Nothing
+  else to set up: the bot switches to it when it types and gives the phone its own keyboard back at the
+  end of the run.
 
 ### Supported app versions and languages
 

@@ -188,6 +188,16 @@ documentation.
   [Testé sur](#testé-sur))
 - **Instagram** et/ou **TikTok** installés, dans une version listée dans [COMPATIBILITY.md](COMPATIBILITY.md)
 - **Python 3.10+** pour la ligne de commande
+- **Le clavier ADB** par lequel le bot tape, paquet `com.alexal1.adbkeyboard`. L'application desktop
+  l'installe elle-même sur le téléphone ; pour la ligne de commande, installez-le une fois :
+
+  ```bash
+  adb install ADBKeyboard.apk
+  ```
+
+  L'APK est [ADBKeyboard.apk](https://github.com/alexal1/Insomniac/raw/master/insomniac/assets/ADBKeyboard.apk) (version 3.0.2), du projet
+  [Insomniac](https://github.com/alexal1/Insomniac) d'Alexander Mishchenko, sous licence MIT. Rien d'autre
+  à régler : le bot bascule sur ce clavier quand il tape et rend au téléphone le sien à la fin du run.
 
 ### Versions et langues prises en charge
 
