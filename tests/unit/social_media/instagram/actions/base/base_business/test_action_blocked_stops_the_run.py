@@ -385,7 +385,7 @@ def _orchestration(phone, liked=True):
     orch.nav_actions = types.SimpleNamespace(problematic_page_detector=ProblematicPageDetector(phone))
     orch.gestures = []
 
-    def _like():
+    def _like(post_checked=None):
         orch.gestures.append("like")
         return FramedLike.LIKED if liked else FramedLike.NOT_LIKED
 

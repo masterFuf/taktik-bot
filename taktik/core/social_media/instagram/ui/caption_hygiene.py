@@ -32,7 +32,7 @@ class CleanCaption:
 
     text: str                       # the prose itself, UI chrome stripped
     author_prefix: Optional[str]    # leading handle the UI glued on (None if none)
-    truncated: bool                 # still ends with the "… plus"/"… more" marker (expand failed)
+    truncated: bool                 # still cut: the "… plus"/"… more" marker, or a bare "…" never expanded
     mangled: bool                   # dot-scarred by the XML dump (emoji eaten, prose lost)
 
     @property
@@ -80,14 +80,14 @@ def clean_post_caption(raw: Optional[str], author_hint: Optional[str] = None) ->
     if _looks_like_handle(first, author_hint):
         author_prefix, text = first, rest.strip()
 
-    truncated = False
+    # Truncated: the expander word is still there, or the text ends with the ellipsis Instagram cuts
+    # with (« … ») and no collapse word says it was expanded. Three typed dots are the author's.
+    truncated = text.endswith("…")
     for suffix in FS.caption_expand_suffixes + FS.caption_collapse_suffixes:
         if text.endswith(suffix):
             truncated = suffix in FS.caption_expand_suffixes
             text = text[: -len(suffix)].rstrip()
             break
-    if text.endswith(("…", "...")):
-        truncated = True
 
     return CleanCaption(
         text=text,

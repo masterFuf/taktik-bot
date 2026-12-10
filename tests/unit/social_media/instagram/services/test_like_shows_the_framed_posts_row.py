@@ -8,6 +8,11 @@ English, the posts of a public profile, 2026-09-28), 2 of 14 advances ended so, 
 since 2026-09-28: a short humanized scroll to show the row, then the like, verified on the heart;
 never an unverified double tap.
 
+A video is liked by its heart, whatever gesture is drawn: a double tap on a video that has played a
+few seconds opens the full-screen viewer instead of liking. In the runs of December 2026, a double
+tap played more than 8 s after the post was reached missed 42 % of the time on the Pixel 3a (653
+gestures) and 43 % on the Pixel 4a (201), against 11 % and 7 % for the heart.
+
 The screens are real dumps of that phone, anonymized with one mapping (a word has the same
 replacement in all of them), replayed by `profile_posts_phone.py`:
 - `ig410_en_profile_posts_video_row_below_screen.xml`: the framed post (a video) has its header
@@ -88,10 +93,28 @@ def test_the_like_shows_the_row_then_likes_the_framed_post(monkeypatch, double_t
     drags = like.scroll_actions.gestures
     assert [(kind, direction) for kind, direction, _px in drags] == [("drag", "up")]
     assert drags[0][2] < (LIST_BOTTOM - LIST_TOP) / 2, f"{drags[0][2]} px: not a short drag"
-    assert [kind for kind, _x, _y in phone.taps] == (["double_tap"] if double_tap else ["tap"])
+    assert [kind for kind, _x, _y in phone.taps] == ["tap"], "a video is liked by its heart"
     identity, hearts = _screen(phone.dump_hierarchy())
     assert identity == _screen(ROW_BELOW)[0], "the like went to another post"
     assert [selected for _bounds, selected in hearts] == ["true"], "the framed post's heart did not turn"
+
+
+def test_the_like_target_tells_a_video_from_a_photo():
+    like = like_on_phone(_phone())
+    video = like.scroll_actions.framed_post_like_target(etree.fromstring(ROW_SHOWN.encode("utf-8")))
+    photo = like.scroll_actions.framed_post_like_target(etree.fromstring(NEXT_POST.encode("utf-8")))
+    assert video["media"] is not None and video["video"] is True
+    assert photo["media"] is not None and photo["video"] is False
+
+
+def test_a_photo_keeps_the_double_tap(monkeypatch):
+    _double_tap_drawn(monkeypatch, True)
+    phone = ProfilePostsPhone(screen=NEXT_POST, height=PIXEL_3A_H, likes_on_tap=True)
+    like = like_on_phone(phone)
+
+    assert like.like_current_post() is orchestration.FramedLike.LIKED
+
+    assert [kind for kind, _x, _y in phone.taps] == ["double_tap"]
 
 
 def test_the_walk_reads_already_liked_on_the_shown_row(monkeypatch):

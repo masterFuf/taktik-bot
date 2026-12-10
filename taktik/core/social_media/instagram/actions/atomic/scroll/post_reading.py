@@ -180,7 +180,6 @@ class PostReadingMixin:
                 best = (vis_h, (l, t, r, b), node.get("text") or "", int(ml.group(2)))
         if best is None:
             return False
-        l, t, r, b = best[1]
         # What the way back checks against: the caption, recognised by its text, and where it sat;
         # the post's header too, for when the caption is off screen.
         prefix = self._caption_anchor_text(best[2])
@@ -190,9 +189,7 @@ class PostReadingMixin:
             "header": window["header_desc"] if window is not None else "",
             "header_top": window["header_bounds"][1] if window is not None else None,
         } if prefix else None
-        x = random.randint(min(l + 1, r), max(l + 1, r - 1))
-        y = random.randint(min(t + 1, b), max(t + 1, b - 1))
-        self.device.click_coordinates(x, y)
+        x, y = self._tap_inside(best[1])
         self.logger.debug(f"📖 expanded truncated caption at ({x},{y})")
         # The expanded text usually runs below the fold (the expander sat low). Scroll a little to
         # read it, like a human reading on (gentle, smooth), instead of "opening" a caption nobody
@@ -201,6 +198,14 @@ class PostReadingMixin:
         time.sleep(random.uniform(0.4, 0.8))   # let it expand + a beat before reading
         self._last_reveal_scroll_px = self._reveal_expanded_caption()
         return True
+
+    def _tap_inside(self, bounds: tuple) -> tuple:
+        """Tap a random point inside `bounds` (left, top, right, bottom), off its rim; the point."""
+        left, top, right, bottom = bounds
+        x = random.randint(min(left + 1, right), max(left + 1, right - 1))
+        y = random.randint(min(top + 1, bottom), max(top + 1, bottom - 1))
+        self.device.click_coordinates(x, y)
+        return x, y
 
     def _reading_drag_up(self) -> int:
         """One reading drag: the content lifted by 20 to 30 % of the screen, slowly (1:1, no coast),
@@ -350,9 +355,10 @@ class PostReadingMixin:
             offset = None
             for attempt in range(_REFRAME_CHECKS + 1):
                 offset = self._read_post_offset(anchor)
-                if attempt == 0 and offset is not None and offset > tolerance_px:
+                if attempt == 0 and offset is not None and offset > anchor.get("sat_gap", 0) + tolerance_px:
                     # Reading only lifts a post: seen lower than it sat before any way back, this
                     # is another post with the same description (the next one, same author and day).
+                    # `sat_gap`: how far above where the post sat the way back aims.
                     offset = None
                 if offset is not None and -tolerance_px <= offset < max(tolerance_px, floor_px):
                     self.logger.debug(f"📐 reframed post after reading ({offset:+d}px)")
@@ -576,7 +582,8 @@ class PostReadingMixin:
         mid-scroll): the caller must then treat the screen as UNFRAMED and not pretend.
         Keys: header_desc, author, header_bounds, buttons_bounds, caption_text,
         caption_bounds, window_bottom, post_ends_on_screen (the next post's header is on screen:
-        an empty caption is then no caption, not one under the bottom of the screen).
+        an empty caption is then no caption, not one under the bottom of the screen), list_top (where
+        a header starts to hide under the top of the list).
         """
         root = root if root is not None else self._dump_root()
         if root is None:
@@ -599,6 +606,7 @@ class PostReadingMixin:
             "caption_bounds": caption_bounds,
             "window_bottom": window["window_bottom"],
             "post_ends_on_screen": window["post_ends_on_screen"],
+            "list_top": window["list_top"],
         }
 
     def _tallest_caption(self, captions: list) -> tuple:
@@ -624,7 +632,10 @@ class PostReadingMixin:
         excluded terms of the account are checked on it. Adds `reframed`: False when the reading moved
         the post and the screen never showed it back (nothing should then act on this screen), and
         `post_end_seen`: True when the post was seen down to its end, on screen or by the reading (an
-        empty caption is then no caption). None when no post is framed."""
+        empty caption is then no caption).
+
+        With no post framed, the full-screen Reel viewer's caption is read
+        (`_read_viewer_caption`). None when the screen shows neither."""
         self._last_reveal_scroll_px = 0
         self.expand_caption_if_truncated()
         reframed = True
@@ -633,12 +644,84 @@ class PostReadingMixin:
             reframed = self._reframe_post_after_reading(reveal_px)
             self._last_reveal_scroll_px = 0
         context = self.framed_post_context()
-        if context is not None:
-            context["reframed"] = reframed
-            context["post_end_seen"] = context["post_ends_on_screen"]
-            if reframed and self._caption_is_under_the_screen(context):
-                self._read_caption_under_the_screen(context)
+        if context is None:
+            return self._read_viewer_caption()
+        context["reframed"] = reframed
+        context["post_end_seen"] = context["post_ends_on_screen"]
+        if reframed and self._caption_is_under_the_screen(context):
+            self._read_caption_under_the_screen(context)
         return context
+
+    def _viewer_caption(self, root) -> Optional[dict]:
+        """The caption the full-screen Reel viewer shows, from one dump: `caption_text` (the longest
+        description inside the viewer's caption, collapsed on one line or expanded), its
+        `caption_bounds`, and the `author` label. None when the screen shows no viewer caption."""
+        if root is None:
+            return None
+        author, caption = "", None
+        for node in root.iter():
+            short = node.get("resource-id", "").rsplit("/", 1)[-1]
+            if short == FS.clips_author_id:
+                author = (node.get("text") or "").strip()
+            elif short == FS.clips_caption_id:
+                caption = node
+        if caption is None:
+            return None
+        text, bounds = "", None
+        for inner in caption.iter():
+            described = inner.get("content-desc") or ""
+            inner_bounds = self._node_bounds(inner)
+            if inner_bounds and len(described) > len(text):
+                text, bounds = described, inner_bounds
+        if bounds is None:
+            return None
+        return {"author": author, "caption_text": text, "caption_bounds": bounds}
+
+    def _read_viewer_caption(self) -> Optional[dict]:
+        """The caption of the Reel the full-screen viewer shows, read whole: a collapsed caption is
+        tapped (it expands in place, its whole text in its description), read, then tapped again,
+        which collapses it. The same keys as a framed post's context, with no `header_desc`: the
+        viewer frames no post of a list.
+
+        Each tap is followed by a look at the screen. A tap that takes the caption away (on some
+        versions it opens the comments sheet over the Reel) is backed out of once, and the caption
+        stays truncated: not read. `reframed` is False when the screen does not show the same Reel
+        back, and nothing should then act on it. None when the screen shows no viewer caption."""
+        shown = self._viewer_caption(self._dump_root())
+        if shown is None:
+            return None
+        context = {
+            "header_desc": None, "author": shown["author"], "caption_text": shown["caption_text"],
+            "reframed": True, "post_ends_on_screen": True, "post_end_seen": True,
+        }
+        if not clean_post_caption(shown["caption_text"]).truncated:
+            return context
+        self._tap_inside(shown["caption_bounds"])
+        time.sleep(random.uniform(0.4, 0.8))
+        expanded = self._viewer_caption(self._dump_root())
+        if expanded is None:
+            self.logger.warning("The tap on the Reel's caption took it off the screen: going back, caption not read")
+            self.device.press_back()
+            time.sleep(random.uniform(0.6, 1.0))
+            context["reframed"] = self._same_viewer_caption(shown)
+            return context
+        collapsed_start = self._caption_anchor_text(shown["caption_text"])
+        if expanded["author"] != shown["author"] or not expanded["caption_text"].startswith(collapsed_start):
+            context["reframed"] = False
+            return context
+        if clean_post_caption(expanded["caption_text"]).truncated:
+            return context   # the tap did not expand it: left as it is, not read
+        context["caption_text"] = expanded["caption_text"]
+        self.logger.debug(f"📖 expanded the Reel's caption ({len(expanded['caption_text'])} chars), collapsing it back")
+        self._tap_inside(expanded["caption_bounds"])
+        time.sleep(random.uniform(0.4, 0.8))
+        context["reframed"] = self._same_viewer_caption(shown)
+        return context
+
+    def _same_viewer_caption(self, shown: dict) -> bool:
+        """True when the screen shows the viewer's caption as `shown` read it (same Reel, collapsed)."""
+        now = self._viewer_caption(self._dump_root())
+        return now is not None and now["caption_text"] == shown["caption_text"]
 
     def _caption_is_under_the_screen(self, context: dict) -> bool:
         """True when the framed post's caption cannot be read where the post sits: the post runs
@@ -706,9 +789,10 @@ class PostReadingMixin:
 
     def _read_caption_under_the_screen(self, context: dict) -> None:
         """Lift the framed post until its caption, or its end, shows; read the caption whole (a
-        truncated one expanded); bring the post back where it sat. `context` (the framed post's, read
-        before the lift) gets what was read: `caption_text`, `post_end_seen`, and `reframed` False
-        when the framed post is not the read one, back where it sat.
+        truncated one expanded); bring the post back down until its header sits just under the top
+        of the list (`_way_back_top`). `context` (the framed post's, read before the lift) gets what
+        was read: `caption_text`, `post_end_seen`, and `reframed` False when the framed post is not
+        the read one, back where the way back aimed.
 
         Each step looks at the screen (`_lifted_post_zone`): nothing is read from a zone that cannot
         be told to be this post's."""
@@ -744,11 +828,13 @@ class PostReadingMixin:
         # The way back is checked on the post's header, by its place: its caption was not on screen
         # where it sat, and its description may be gone by now.
         within = self._lifted_tolerance_px(lifted_px)
+        back_top = self._way_back_top(header_top, lifted_px, context["list_top"])
         self._reading_anchor = {"caption": "", "top": None, "header": identity,
-                                "header_top": header_top, "header_within": within}
-        back = self._reframe_post_after_reading(lifted_px)
+                                "header_top": back_top, "header_within": within,
+                                "sat_gap": header_top - back_top}
+        back = self._reframe_post_after_reading(back_top - (header_top - lifted_px))
         after = self.framed_post_context() if back else None
-        if (after is None or abs(after["header_bounds"][1] - header_top) > within
+        if (after is None or abs(after["header_bounds"][1] - back_top) > within
                 or not self._descriptions_agree(after["header_desc"], identity)):
             context["reframed"] = False
             return
@@ -758,14 +844,29 @@ class PostReadingMixin:
         if caption_text is not None:
             context["caption_text"] = caption_text
 
+    def _header_margin_under_top_px(self) -> float:
+        """How far under the top of the list a post's header is left when its button row is brought
+        on screen: low enough to be read, high enough for the row of a post shorter than the list."""
+        return random.uniform(*_SHOW_BUTTONS_HEADER_MARGIN_H) * self.screen_height
+
+    def _way_back_top(self, header_top: int, lifted_px: int, list_top: int) -> int:
+        """Where a post lifted by `lifted_px` to read its caption is brought back to (the top of its
+        header): just under the top of the list, as a like would lift it to show its button row
+        (`show_framed_post_buttons`). Its row and its caption stay on screen. Brought back where it
+        sat, a tall video had its row under the bottom again, and the like dragged it up again: 1.5
+        to 2 s a like on a Pixel 3a, measured on a run of 2026-12-10. A post the lift left with its
+        header still under that line stays where it is (no gesture); none goes lower than it sat."""
+        under_top = int(list_top + self._header_margin_under_top_px())
+        return min(header_top, max(under_top, header_top - lifted_px))
+
     def _scan_post_rows(self, root) -> dict:
         """What one dump shows of the posts of a feed-style list: the bars that bound it, each
-        post's header, button row, heart, counters, author line and caption, with their bounds.
+        post's header, button row, heart, counters, author line, caption and video, with their bounds.
         Read once, then cut into the framed post's window (`_framed_window`) or into the zone of a
         post lifted for its reading (`_lifted_post_zone`)."""
         top_limit, bottom_limit = 0, int(self.screen_height)
         list_bounds = None
-        headers, buttons, captions, counters, hearts, names = [], [], [], [], [], []
+        headers, buttons, captions, counters, hearts, names, videos = [], [], [], [], [], [], []
         for node in root.iter():
             bounds = self._node_bounds(node)
             if not bounds:
@@ -793,6 +894,9 @@ class PostReadingMixin:
             if short == FS.like_button_id:
                 hearts.append((bounds, is_liked_heart(node.get("selected"), node.get("content-desc"))))
                 continue
+            if short in FS.video_ids:
+                videos.append(bounds)
+                continue
             text = node.get("text") or ""
             if node.tag == FS.caption_layout_class:
                 if text:
@@ -803,7 +907,7 @@ class PostReadingMixin:
         return {
             "top_limit": top_limit, "bottom_limit": bottom_limit, "list_bounds": list_bounds,
             "headers": headers, "buttons": buttons, "captions": captions,
-            "counters": counters, "hearts": hearts, "names": names,
+            "counters": counters, "hearts": hearts, "names": names, "videos": videos,
         }
 
     def _framed_window(self, root) -> Optional[dict]:
@@ -870,6 +974,10 @@ class PostReadingMixin:
             "heart_bounds": heart[0] if heart else None,
             "heart_liked": heart[1] if heart else None,
             "media_bounds": media_bounds,
+            # A video plays between the header and the row: its container reaches into the media
+            # (the next post's starts at that post's header, below this window).
+            "media_is_video": media_bounds is not None and any(
+                v[1] < media_bounds[3] and media_bounds[1] < v[3] for v in rows["videos"]),
         }
 
     @staticmethod
@@ -918,7 +1026,8 @@ class PostReadingMixin:
 
         On a list of posts (a profile's posts, the feed, a hashtag), the post is the framed one,
         whose header (`header`, its bounds) gives the identity the guards check: `media` is its
-        media between its header and its button row (for a double tap), `heart` the like button of
+        media between its header and its button row (for a double tap), `video` whether a video plays
+        there (a video is liked by its heart: `LikeOrchestration._like_framed_post`), `heart` the like button of
         that row and `liked` its state. Both are None unless that heart is on screen: the post
         above can fill most of the screen with its media and its heart, and nothing may then be
         liked there (`PostReadingMixin.show_framed_post_buttons` can bring the row up first).
@@ -938,13 +1047,14 @@ class PostReadingMixin:
             return {"list": True, "identity": window["header_desc"] if window is not None else None,
                     "header": window["header_bounds"] if window is not None else None,
                     "row": window["buttons_bounds"] if window is not None else None,
-                    "media": None, "heart": None, "liked": None}
+                    "media": None, "video": False, "heart": None, "liked": None}
         return {
             "list": True,
             "identity": window["header_desc"],
             "header": window["header_bounds"],
             "row": window["buttons_bounds"],
             "media": window["media_bounds"],
+            "video": window["media_is_video"],
             "heart": window["heart_bounds"],
             "liked": window["heart_liked"],
         }
@@ -998,7 +1108,7 @@ class PostReadingMixin:
         if floor_px > room_px:
             report["reason"] = "header_at_top"
             return report
-        lift_px = header_top - list_top - random.uniform(*_SHOW_BUTTONS_HEADER_MARGIN_H) * h
+        lift_px = header_top - list_top - self._header_margin_under_top_px()
         # Under the floor the drag travels at least the floor: a travel drawn between the floor and
         # the room, never the floor itself every time.
         travel_px = lift_px if lift_px >= floor_px else random.uniform(floor_px, room_px)

@@ -79,7 +79,7 @@ def _host(phone):
     host.ui_extractors = InstagramUIExtractors(device)
     host.scroll_actions = _Reader(phone, device)
     host.likes = []
-    host.like_current_post = lambda: host.likes.append(phone.offset) or FramedLike.LIKED
+    host.like_current_post = lambda post_checked=None: host.likes.append(phone.offset) or FramedLike.LIKED
     host._stop_if_action_blocked = lambda *_args: False
     return host
 

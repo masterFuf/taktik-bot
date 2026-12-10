@@ -206,6 +206,9 @@ class FeedScrollSelectors:
     tab_bar_id: str = "tab_bar"                         # bottom navigation bar
     secondary_label_id: str = "secondary_label"         # subtitle under a header
     clips_root_id: str = "root_clips_layout"            # fullscreen reels viewer
+    # The viewer's caption (its text is the content-desc of a node inside) and its author's label.
+    clips_caption_id: str = "clips_caption_component"
+    clips_author_id: str = "clips_author_username"
     feed_marker_ids: tuple = ("row_feed_photo_profile_name", "main_feed_action_bar",
                               "reels_tray_container", "tab_bar")
     video_ids: tuple = ("video_container", "clips_video_container", "clips_media_component")

@@ -110,6 +110,28 @@ def test_a_reading_that_lost_the_post_or_no_post_framed_leaves_the_post_out():
     assert post_verdict(None, terms).reason == POST_CAPTION_UNREAD
 
 
+def test_a_caption_not_read_says_why_in_the_log(said):
+    # Measured on 2026-12-09 over 15 runs of one account: 417 posts left out for a caption not read,
+    # five times those left out for a term, and the log did not tell the four causes apart.
+    terms = ExcludedTerms(post_terms=("zorvak",))
+    logged = []
+    host = SimpleNamespace(logger=SimpleNamespace(warning=logged.append, info=logged.append))
+
+    unread = [
+        term_exclusion.judge_post(host, context, terms, "name_4").unread
+        for context in (None, _read(WHOLE_POST, reframed=False), _read(TRUNCATED_CAPTION), _read(HEADER_ABOVE_TABS))
+    ]
+
+    assert unread == [
+        term_exclusion.UNREAD_NO_POST_FRAMED,
+        term_exclusion.UNREAD_POST_NOT_BACK,
+        term_exclusion.UNREAD_STILL_TRUNCATED,
+        term_exclusion.UNREAD_NOT_FOUND,
+    ]
+    assert all(why in line for why, line in zip(unread, logged)), "the log does not say why"
+    assert len(said) == 4, "each post left out is said on its `term_exclusion` line"
+
+
 def test_profile_terms_alone_ask_nothing_of_the_caption():
     assert post_verdict(_read(TRUNCATED_CAPTION), ExcludedTerms(profile_terms=("zorvak",))).allowed
     assert post_verdict(None, ExcludedTerms(profile_terms=("zorvak",))).allowed

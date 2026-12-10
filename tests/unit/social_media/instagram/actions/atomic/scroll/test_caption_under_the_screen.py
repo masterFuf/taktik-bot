@@ -13,10 +13,22 @@ The screens are real, anonymized, read the way production reads a dump (`parse_u
   description comes and goes (there on three dumps, gone on the next four, back after);
 - another video of the same kind in English, at three heights (framed, lifted, the next post
   framed), for the zone a lifted post is read in.
+
+The way back after the reading stops with the post's header just under the top of the list, where a
+like lifts a post to show its button row: brought back where it sat, a tall video had its row under
+the bottom again and the like dragged it up again (1.5 to 2 s a like on a Pixel 3a, run of
+2026-12-10). The captures of the reading were taken when the way back aimed where the post sat; the
+last one shows the header 101 px lower than that, 184 px lower than the new aim: less than a gesture
+travels, so the post is back all the same.
 """
+
+import re
+
+import pytest
 
 import taktik.core.social_media.instagram.actions.atomic.scroll.post_reading as pr
 from taktik.core.contract.shared import POST_CAPTION_UNREAD, POST_EXCLUDED_TERM
+from taktik.core.shared.behavior.gesture import SWIPE_FLOOR_H
 from taktik.core.shared.device.ui_dump import parse_ui_dump
 from taktik.core.shared.filtering.excluded_terms import ExcludedTerms
 from taktik.core.social_media.instagram.actions.base.base_business.term_exclusion import post_verdict
@@ -58,6 +70,7 @@ class _Phone(pr.PostReadingMixin):
         self.screens = [_screen(name) for name in names]
         self.shown = 0
         self.gestures = []
+        self.travels = []
         self.taps = []
         self.said = []
         phone = self
@@ -83,12 +96,14 @@ class _Phone(pr.PostReadingMixin):
     def _long_drag(self, direction="up", distance_px=None, vel_range=None, guard_start=False,
                    velocity_scale=1.0):
         self.gestures.append(("drag", direction))
+        self.travels.append((direction, distance_px))
         self._next()
         return True
 
     def _human_swipe(self, direction="up", distance_px=None, start_band=None, controlled=False,
                      guard_start=False):
         self.gestures.append(("swipe", direction))
+        self.travels.append((direction, distance_px))
         self._next()
         return True
 
@@ -172,8 +187,14 @@ def test_the_posts_description_on_a_header_somewhere_else_is_not_read():
 # --- the reading, as the phone played it
 
 
+def _middle(low, high):
+    return (low + high) / 2
+
+
 def _read_the_tall_video(monkeypatch):
     monkeypatch.setattr(pr.time, "sleep", lambda _s: None)
+    # Each draw (drag lengths, margins, overshoot, tap point) at the middle of its bounds.
+    monkeypatch.setattr(pr.random, "uniform", _middle)
     phone = _Phone([FRAMED, LIFTED, EXPANDED, READING_ON, READ, WAY_BACK, BACK])
     return phone, phone.read_framed_caption()
 
@@ -188,7 +209,7 @@ def test_the_caption_under_the_screen_is_lifted_expanded_read_and_the_post_broug
     assert len(phone.taps) == 1
     _tap_x, tap_y = phone.taps[0]
     assert 1669 <= tap_y <= 1773, "the tap left the caption of the read post"
-    # Back, 101 px lower than it sat: under what a gesture travels, no correction is asked.
+    # Back, under what a gesture travels from where the way back aimed: no correction is asked.
     assert context["reframed"] is True
     assert context["header_bounds"][1] == HEADER_TOP + 101
     assert context["header_desc"] == _identity(FRAMED)
@@ -196,6 +217,32 @@ def test_the_caption_under_the_screen_is_lifted_expanded_read_and_the_post_broug
     assert context["post_end_seen"] is True
     assert clean_post_caption(context["caption_text"]).truncated is False
     assert "toutes les cartes" in context["caption_text"]
+
+
+def test_the_way_back_stops_with_the_header_just_under_the_top_of_the_list(monkeypatch):
+    phone, _context = _read_the_tall_video(monkeypatch)
+
+    lifted = int(re.search(r"lifted the post (\d+)px", " ".join(phone.said)).group(1))
+    list_top = phone.framed_post_context(_screen(FRAMED))["list_top"]
+    under_top = int(list_top + _middle(*pr._SHOW_BUTTONS_HEADER_MARGIN_H) * phone.screen_height)
+    overshoot = _middle(*pr._REFRAME_FIRST_OVERSHOOT_FLOOR_SHARE) * SWIPE_FLOOR_H * phone.screen_height
+    # The header gone above the top, the way back is played blind: what brings the header from where
+    # the lift carried it to just under the top of the list, plus the first gesture's overshoot.
+    asked = sum(distance for direction, distance in phone.travels if direction == "down")
+    assert asked == pytest.approx(lifted - (HEADER_TOP - under_top) + overshoot, abs=1)
+    assert phone._reading_anchor["header_top"] == under_top
+
+
+def test_where_the_way_back_brings_a_lifted_post():
+    phone = _Phone()
+    under_top = lambda: 231 + 20   # noqa: E731
+    phone._header_margin_under_top_px = lambda: 20
+    # Its header gone above the top: just under the top of the list.
+    assert phone._way_back_top(header_top=341, lifted_px=900, list_top=231) == under_top()
+    # Its header still under that line after the lift: where it is, no gesture.
+    assert phone._way_back_top(header_top=900, lifted_px=300, list_top=231) == 600
+    # A header that sat higher than that line is never brought lower than it sat.
+    assert phone._way_back_top(header_top=240, lifted_px=500, list_top=231) == 240
 
 
 def test_the_caption_read_under_the_screen_is_what_the_terms_are_checked_on(monkeypatch):
