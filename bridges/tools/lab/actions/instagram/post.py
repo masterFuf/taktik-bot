@@ -157,7 +157,8 @@ def navigate_next(a, p):
             f"navigated to next post={ok} mode={decision.get('mode')} "
             f"style={decision.get('style')} energy={decision.get('energy')} | header "
             f"{'?' if land is None else f'{land:.1%}'} below the top of the list, "
-            f"framed={landing.get('framed')} corrected={landing.get('corrected')}"
+            f"framed={landing.get('framed')} corrected={landing.get('corrected')} "
+            f"header pulled back={landing.get('header_pulled_back')}"
         ),
         "details": {"advance_decision": decision, "landing": landing, "behavior_state": snapshot},
     }
