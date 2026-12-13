@@ -182,7 +182,7 @@ class _Pipeline(ProfileProcessingMixin):
 @pytest.fixture
 def quiet_pipeline(monkeypatch):
     actions = []
-    monkeypatch.setattr(profile_processing.IPCEmitter, "emit_profile_visit", staticmethod(lambda *_a: None))
+    monkeypatch.setattr(profile_processing.IPCEmitter, "emit_profile_visit", staticmethod(lambda *_a, **_k: None))
     monkeypatch.setattr(profile_processing.IPCEmitter, "emit_action",
                         staticmethod(lambda action, username, data=None: actions.append((action, username, data))))
     monkeypatch.setattr(profile_processing.InstagramWorkflowStateService, "mark_profile_as_processed",

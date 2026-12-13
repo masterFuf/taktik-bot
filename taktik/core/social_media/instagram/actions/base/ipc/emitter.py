@@ -82,14 +82,18 @@ class IPCEmitter:
             log.debug(f"IPC story event error: {exc}")
 
     @staticmethod
-    def emit_profile_visit(username: str) -> None:
-        """Emit a profile visit event to the frontend."""
+    def emit_profile_visit(username: str, source: Optional[Dict[str, str]] = None) -> None:
+        """Emit a profile visit event to the frontend.
+
+        `source`: where the profile came from (`{'kind': 'target', 'value': <handle>}`, a hashtag, a
+        post link), when the run works sources (`contact_source`); the line carries none otherwise.
+        """
         bridge = _get_bridge()
         if not bridge:
             return
         try:
             if hasattr(bridge, "send_instagram_profile_visit"):
-                bridge.send_instagram_profile_visit(username)
+                bridge.send_instagram_profile_visit(username, source=source)
         except Exception as exc:
             log.debug(f"IPC profile visit error: {exc}")
 

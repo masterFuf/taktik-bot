@@ -18,6 +18,33 @@ from taktik.core.social_media.instagram.actions.base.ipc import IPCEmitter
 from taktik.core.shared.config import resolve_filter_criteria
 
 
+#: The pipeline's source types whose profiles the app puts on a source, with the kind the contract
+#: names it by (`instagram_profile_visit.source.kind`, the kinds of `source_progress`): the account
+#: whose list is worked (followers or following), the hashtag, the post link. The other source types
+#: (a Target Search selection, the suggestions, the notifications) have no source of their own.
+_CONTACT_SOURCE_KINDS = {
+    'FOLLOWER': 'target',
+    'HASHTAG': 'hashtag',
+    'POST_URL': 'post_url',
+}
+
+
+def contact_source(source_type: str, source_name: str) -> Optional[Dict[str, str]]:
+    """The source a profile opened by this pipeline came from, as `instagram_profile_visit` carries it.
+
+    Its value is the source as the run received it, the one `source_progress` names: the target's
+    handle, the hashtag without the `#` its workflow puts in front (`#travel`), the post link.
+    None when the source type has no source of its own, or the source no name.
+    """
+    kind = _CONTACT_SOURCE_KINDS.get(source_type)
+    value = (source_name or '').strip()
+    if kind == 'hashtag':
+        value = value.removeprefix('#')
+    if not kind or not value:
+        return None
+    return {'kind': kind, 'value': value}
+
+
 class ProfileProcessingResult:
     """Standardized result from profile processing."""
     __slots__ = (
@@ -159,8 +186,9 @@ class ProfileProcessingMixin:
             # Agent copilot. Centralized here (the single extract->filter->interact
             # pipeline) so EVERY profile workflow opens a card — Target, Hashtag,
             # Post Likers, post_url — not only Target. The Target-specific callers
-            # used to emit this themselves; those duplicates have been removed.
-            IPCEmitter.emit_profile_visit(username)
+            # used to emit this themselves; those duplicates have been removed. The line says which
+            # source the profile came from: the app keeps one contact per source from it.
+            IPCEmitter.emit_profile_visit(username, source=contact_source(source_type, source_name))
 
             analysis_t0 = time.time()
             analysis_started = True

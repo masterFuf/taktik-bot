@@ -503,6 +503,15 @@ ACTION_PROFILE = Shape(
 _SOURCE_WORKFLOWS = OneOf(("target", "hashtag", "post_url"))
 _SYNC_LIST = OneOf(("following", "followers"))
 
+CONTACT_SOURCE = Shape(
+    name="InstagramContactSource",
+    doc="Where a profile a run opened came from (`profile_processing.contact_source`).",
+    fields=(
+        Field("kind", _SOURCE_WORKFLOWS, "The kind of source, as `source_progress` names it."),
+        Field("value", "string", "The source as the run received it: a handle, a hashtag without its #, a post link."),
+    ),
+)
+
 EVENTS = (
     STATUS_EVENT,
     ERROR_EVENT,
@@ -557,6 +566,9 @@ EVENTS = (
         Field("username", "string", "Its handle."),
         Field("followers", "int", "Its followers, if read.", nullable=True),
         Field("is_private", "bool", "A private account."),
+        Field("source", CONTACT_SOURCE, "The source it came from: a target, a hashtag, a post link. "
+              "Absent from a run without sources (a selection, the suggestions, the notifications, the unfollow).",
+              optional=True),
     )),
     Event("profile_captured", doc="A profile read: its counters, bio, picture.", fields=(
         Field("username", "string", "Its handle."),
