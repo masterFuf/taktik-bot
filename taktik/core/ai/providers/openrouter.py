@@ -73,8 +73,8 @@ from .transport import COST_BILLED, ModelCall, ModelTransport, post_json, refusa
 #
 #   - Profile classification is benched against a reference, field by field. On 2026-09-09 it left
 #     the analysis model for qwen on 60 real cases; on 2026-10-31 it left qwen for Particle-1 on 100
-#     real profiles against Opus (the figures are in `openrouter_policy.py`), and Luna, close behind,
-#     became its fallback.
+#     real profiles against Opus; on 2026-12-13 it left Particle-1 for Qwen 4 on 5 000 real profiles,
+#     and Particle-1 became its fallback (the figures are in `openrouter_policy.py`).
 #   - Post analysis is not a field-by-field answer a bench can score: it is free text, and that text
 #     is fed to the comment writer as `post_description`. Switching it blind would let a worse
 #     description degrade comments through the back door, the one part of the product where being
@@ -133,6 +133,12 @@ VISION_IMAGE_MAX_EDGE = 768
 # OpenRouter skips those names (documentation read on 2026-10-31). Particle-1 has one backend, Luna
 # seven; on the 100 profiles of 2026-10-31, the prefix came from the cache on 87 and 99 calls. A manual
 # order also turns off OpenRouter's sticky routing, which Luna's cache did not need on that bench.
+#
+# PROVIDER_PREFERENCE_BY_MODEL: the exception, a model held to the backends it was measured on. What
+# made the pin above too risky no longer holds for such a model: the task it serves has a fallback
+# MODEL, and OpenRouter answers a pin it cannot serve with a 404 (checked on 2026-12-13 with a slug
+# that does not exist and with a provider that does not host the model), which moves the call to
+# that fallback at once. The fallback model is not pinned: the pin is looked up by the model called.
 #
 # RATE_LIMIT_BACKOFF_SECONDS: waits before retrying a transient failure. Two, growing: the
 # upstream says "retry shortly", and a burst typically clears within seconds.
@@ -332,6 +338,12 @@ def transport_for(provider: str, api_key: str) -> ModelTransport:
     if provider == PROVIDER_ANTHROPIC:
         return AnthropicTransport(api_key)
     return OpenRouterTransport(api_key)
+
+
+def _paid(costs: list) -> Optional[float]:
+    """What the calls made for one answer cost together, or None when none of them said."""
+    known = [cost for cost in costs if isinstance(cost, (int, float))]
+    return sum(known) if known else None
 
 
 class AIService(CommentGenerationMixin):
@@ -1127,6 +1139,34 @@ class AIService(CommentGenerationMixin):
             f"  {cat}: {' | '.join(subs)}" for cat, subs in self.niche_taxonomy.items()
         )
 
+    def _taxonomy_pair(self, classification: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+        """The answer's category and sub-niche as the injected taxonomy writes them, or None when
+        the taxonomy holds no such pair.
+
+        The category is read by `_canonicalize_niche_category`, the one reader of its spellings and
+        synonyms ('Beauty & Wellness', `beauty`); anything it cannot place comes back `other`, which
+        has no sub-niche, so it is no pair. The sub-niche must then be one of THAT category's labels,
+        case and surrounding spaces aside: a label of another category is refused, not moved, since
+        the category was the model's own choice.
+        """
+        category = self._canonicalize_niche_category(classification.get("niche_category"), self._niche_categories)
+        wanted = str(classification.get("niche") or "").strip().casefold()
+        for label in self.niche_taxonomy.get(category, ()):
+            if label.strip().casefold() == wanted:
+                return category, label
+        return None
+
+    def _taxonomy_retry_prompt(self, user_prompt: str, refused: Dict[str, Any]) -> str:
+        """The question asked again after an answer outside the taxonomy: the same question, the pair
+        that was refused, and the valid list once more."""
+        return (
+            f"{user_prompt}\n\n"
+            f"Your previous answer was niche_category {refused.get('niche_category')!r} with niche "
+            f"{refused.get('niche')!r}: this pair is not in the list. Answer again with the whole JSON. "
+            "niche_category must be one of the keys below, and niche must be copied exactly from the "
+            "sub-niches listed after that same key:\n" + self._niche_map_text()
+        )
+
     @staticmethod
     def _normalize_engagement(raw: Any) -> Optional[Dict[str, Any]]:
         """Coerce the model's `engagement` block into a safe, typed verdict (or None).
@@ -1459,15 +1499,33 @@ class AIService(CommentGenerationMixin):
         # and the engagement block depend on the app language and on the operated account, so
         # they sit AFTER the breakpoint: putting them earlier would give each account its own
         # cache entry and cancel most of the saving. See `cacheable_system`.
+        #
+        # With a taxonomy, a pair it does not hold is refused below and asked again: the prompt says
+        # so rather than invite a free label the code would refuse. The standalone bot has no list.
+        sub_niche_rule = (
+            "IMPORTANT: niche must be copied exactly from the sub-niches listed after the chosen "
+            "niche_category. A label written differently, or listed under another key, is refused. "
+            "When no sub-niche fits well, take the closest one.\n"
+        ) if self.niche_taxonomy else (
+            "IMPORTANT: always match an existing sub-niche when possible. "
+            "Only if the account genuinely doesn't fit any listed sub-niche, pick the closest niche_category "
+            f"and write a short descriptive sub-niche label freely (e.g. {self._FREE_LABEL_EXAMPLES}). "
+            "Do NOT invent a new sub-niche just to be more specific — use the existing one whenever reasonable.\n"
+        )
         stable_prompt = (
             f"You are a {_plat_label} profile classifier.\n"
             "Analyze this profile screenshot and identify the account's niche.\n"
             "Choose niche_category from the keys below, then choose niche from that category's sub-niches:\n"
             + niche_map + "\n"
-            "IMPORTANT: always match an existing sub-niche when possible. "
-            "Only if the account genuinely doesn't fit any listed sub-niche, pick the closest niche_category "
-            f"and write a short descriptive sub-niche label freely (e.g. {self._FREE_LABEL_EXAMPLES}). "
-            "Do NOT invent a new sub-niche just to be more specific — use the existing one whenever reasonable.\n"
+            + sub_niche_rule +
+            # Qwen 4 put 828 profiles of 5 000 in the personal-life catch-all against 474 for
+            # Particle-1, many with a trade or a practice readable on the screenshot (photography,
+            # cars, fashion, art). The prompt says which wins; it names no sub-niche of the app's
+            # taxonomy, so it holds with or without one.
+            "A personal-life sub-niche (personal blog, daily life) is only for a private person whose "
+            "name, bio, category and posts show no trade, practice or recurring subject. When they show "
+            "one (a job, a sport practised, photography, cars, fashion, art, music, cooking, a business, "
+            "children, a pet), choose the sub-niche of that activity, even when the account looks personal.\n"
             "Extract all cities explicitly mentioned in the bio (e.g. 'Paris - Metz' → both cities). Use empty array if none.\n"
             "If the person has a clear professional trade (Actor, Director, Screenwriter, Photographer, Chef, Coach, Tattoo Artist, Musician, Model, etc.), set profession to that trade in the profile language. "
             "Set profession_tags to up to 3 subcategory tags (e.g. ['UGC', 'short film', 'coaching'] for an actor). "
@@ -1556,53 +1614,53 @@ class AIService(CommentGenerationMixin):
             f"{'─' * 60}\n{user_prompt}\n{'─' * 60}"
         )
 
-        result = self.vision_json_completion(system_prompt, user_prompt, screenshot_path,
-                                             temperature=0.2,
-                                             max_tokens=1100 if include_engagement else 900,
-                                             label=f"classify_profile_niche @{username}",
-                                             kind=AI_SPEND_PROFILE,
-                                             model=self.model_classification,
-                                             fallback_model=self.fallback_classification)
-        duration_ms = int((time.time() - t0) * 1000)
-        # What was SENT, beside what came back. Built here and carried on the result rather than
-        # written from this file: a provider that writes to SQLite is the layering this codebase
-        # keeps undoing. The image is not in it — it already lives in `media`.
-        prompt_capture = self.build_prompt_capture(system_prompt, user_prompt)
+        max_tokens = 1100 if include_engagement else 900
+        result, classification = self._ask_profile_classification(
+            system_prompt, user_prompt, screenshot_path, max_tokens, username)
+        if classification is None:
+            if self.ipc:
+                self.ipc.ai_error(result.get("error", "Classification failed"), username)
+            return result
+        # Every call made for this profile was paid, a refused answer included.
+        costs = [result.get("cost_usd")]
 
-        logger.debug(
-            f"[AIService] classify_profile_niche @{username} — raw response:\n"
-            f"{'─' * 60}\n{result.get('text', '(no text)')}\n{'─' * 60}"
-        )
-
-        classification = result.get("payload")
-        if not result["success"] or classification is None:
-            # Both attempts came back unusable. Salvage whatever fields survived a partial
-            # answer before giving up — a truncated classification still often carries the
-            # niche, which is most of the value.
-            classification = self._extract_partial_classification(result.get("raw") or result.get("text") or "")
-            if classification:
+        if self.niche_taxonomy:
+            # The pair must be one the taxonomy holds. Qwen 4 answered one it does not on 61 profiles
+            # of 5 000 (2026-12-13): asked once more with the list; a second miss is no classification.
+            pair = self._taxonomy_pair(classification)
+            if pair is None:
+                refused = classification
                 logger.warning(
-                    f"[AIService] classify_profile_niche @{username} used partial extraction "
-                    f"after: {result.get('error')}"
+                    f"[AIService] classify_profile_niche @{username}: {refused.get('niche_category')!r} > "
+                    f"{refused.get('niche')!r} is not a pair of the taxonomy, asked once more with the list"
                 )
-            else:
-                if self.ipc:
-                    self.ipc.ai_error(result.get("error", "Classification failed"), username)
-                return result
+                user_prompt = self._taxonomy_retry_prompt(user_prompt, refused)
+                result, classification = self._ask_profile_classification(
+                    system_prompt, user_prompt, screenshot_path, max_tokens, username)
+                costs.append(result.get("cost_usd"))
+                pair = self._taxonomy_pair(classification) if classification is not None else None
+                if pair is None or classification is None:
+                    return self._left_unclassified(username, refused, classification, result, costs)
+            # Written back as the taxonomy spells them, so the card and the stored row carry its words.
+            classification["niche_category"], classification["niche"] = pair
+        else:
+            # No taxonomy (the standalone bot): the category is clamped onto the canonical buckets,
+            # the sub-niche stays the model's free label.
+            classification["niche_category"] = self._canonicalize_niche_category(
+                classification.get("niche_category"), self._niche_categories)
+        duration_ms = int((time.time() - t0) * 1000)
+        # What was SENT for the answer kept, beside what came back. Built here and carried on the
+        # result rather than written from this file: a provider that writes to SQLite is the layering
+        # this codebase keeps undoing. The image is not in it — it already lives in `media`.
+        prompt_capture = self.build_prompt_capture(system_prompt, user_prompt)
+        cost_usd = _paid(costs)
 
         # Normalize the optional engagement verdict (defensive: coerce types, drop if unusable).
         if include_engagement:
             classification["engagement"] = self._normalize_engagement(classification.get("engagement"))
 
         niche = classification.get("niche", "?")
-        # Clamp the model's category onto the 16 canonical buckets and write it back so the
-        # emitted event AND the persisted row both carry the canonical slug (never free text).
-        niche_cat = self._canonicalize_niche_category(
-            classification.get("niche_category"), self._niche_categories)
-        classification["niche_category"] = niche_cat
-        # Detect proposed sub-niches (not in canonical taxonomy) for monitoring
-        if niche and niche not in self._known_sub_niches and niche != "Other":
-            logger.info(f"[AIService] Proposed new sub-niche '{niche}' for @{username} (cat: {niche_cat})")
+        niche_cat = classification["niche_category"]
         # The summary is shown on the profile card as what this profile is. One written in another
         # language than asked, or with letters of another script (363 French summaries of a month
         # carried Chinese ideographs, October 2026), is not stored as a description: the rule every
@@ -1634,7 +1692,7 @@ class AIService(CommentGenerationMixin):
                 duration_ms=duration_ms,
                 model=result.get("model"),
                 provider=result.get("provider"),
-                cost_usd=result.get("cost_usd"),
+                cost_usd=cost_usd,
                 classification=classification,
                 screenshot=screenshot_b64,
             )
@@ -1645,8 +1703,63 @@ class AIService(CommentGenerationMixin):
             "prompt_capture": prompt_capture,
             "model": result.get("model"),
             "provider": result.get("provider"),
-            "cost_usd": result.get("cost_usd"),
+            "cost_usd": cost_usd,
             "duration_ms": duration_ms,
+        }
+
+    def _ask_profile_classification(self, system_prompt: Union[str, list], user_prompt: str,
+                                    screenshot_path: str, max_tokens: int,
+                                    username: str) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+        """One question to the classifier: the call's answer, and the classification read from it, or
+        None when nothing usable came back."""
+        result = self.vision_json_completion(system_prompt, user_prompt, screenshot_path,
+                                             temperature=0.2,
+                                             max_tokens=max_tokens,
+                                             label=f"classify_profile_niche @{username}",
+                                             kind=AI_SPEND_PROFILE,
+                                             model=self.model_classification,
+                                             fallback_model=self.fallback_classification)
+        logger.debug(
+            f"[AIService] classify_profile_niche @{username} — raw response:\n"
+            f"{'─' * 60}\n{result.get('text', '(no text)')}\n{'─' * 60}"
+        )
+        classification = result.get("payload")
+        if result["success"] and isinstance(classification, dict):
+            return result, classification
+        # Both attempts came back unusable. Salvage whatever fields survived a partial answer before
+        # giving up — a truncated classification still often carries the niche, which is most of the
+        # value.
+        classification = self._extract_partial_classification(result.get("raw") or result.get("text") or "")
+        if classification:
+            logger.warning(
+                f"[AIService] classify_profile_niche @{username} used partial extraction "
+                f"after: {result.get('error')}"
+            )
+        return result, classification
+
+    def _left_unclassified(self, username: str, refused: Dict[str, Any], second: Optional[Dict[str, Any]],
+                           result: Dict[str, Any], costs: list) -> Dict[str, Any]:
+        """A profile whose two answers both fell outside the taxonomy: no classification at all, never a
+        default category. Said in the log and on the profile's card, and in the result the hooks read
+        (no `classification`: nothing is stored, the profile is asked again on a later pass)."""
+        second_said = (
+            f"then {second.get('niche_category')!r} > {second.get('niche')!r}, not one either" if second is not None
+            else f"then no usable answer ({result.get('error')})"
+        )
+        message = (
+            f"@{username} left unclassified: {refused.get('niche_category')!r} > {refused.get('niche')!r} "
+            f"is not a pair of the taxonomy, {second_said}"
+        )
+        logger.warning(f"[AIService] classify_profile_niche {message}")
+        if self.ipc:
+            self.ipc.ai_error(message, username)
+        return {
+            "success": False,
+            "unclassified": True,
+            "error": message,
+            "model": result.get("model"),
+            "provider": result.get("provider"),
+            "cost_usd": _paid(costs),
         }
 
     def classify_profile(self, username: str, screenshot_path: str,

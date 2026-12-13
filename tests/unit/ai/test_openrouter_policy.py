@@ -33,8 +33,8 @@ def test_the_provider_reads_the_policy():
 
 
 def test_each_task_runs_on_the_model_its_measure_chose():
-    """Particle-1 replaced qwen for the classification only (100 real profiles, 2026-10-31)."""
-    assert policy.MODEL_CLASSIFICATION == "particle-ai/particle-1"
+    """Qwen 4 replaced Particle-1 for the classification only (5 000 real profiles, 2026-12-13)."""
+    assert policy.MODEL_CLASSIFICATION == "qwen/qwen4-35b-a3b"
     assert policy.MODEL_GENERATION == "qwen/qwen3.7-flash"
     assert policy.MODEL_ANALYSIS == "google/gemini-3.1-flash-lite"
     assert policy.ANTHROPIC_MODEL == policy.MODELS_BY_TASK[policy.TASK_CLASSIFICATION][policy.PROVIDER_ANTHROPIC]
@@ -42,9 +42,19 @@ def test_each_task_runs_on_the_model_its_measure_chose():
 
 def test_only_the_classification_at_openrouter_has_a_fallback():
     assert policy.FALLBACK_MODELS_BY_TASK == {
-        policy.TASK_CLASSIFICATION: {policy.PROVIDER_OPENROUTER: "openai/gpt-6-luna"},
+        policy.TASK_CLASSIFICATION: {policy.PROVIDER_OPENROUTER: "particle-ai/particle-1"},
     }
     assert policy.MODEL_CLASSIFICATION_FALLBACK != policy.MODEL_CLASSIFICATION
+
+
+def test_a_pinned_model_serves_only_tasks_with_a_fallback_model_and_no_fallback_is_pinned():
+    """A pin without a fallback model behind it would fail every call of a run the day its backends do."""
+    assert policy.MODEL_CLASSIFICATION in policy.PROVIDER_PREFERENCE_BY_MODEL
+    for task, by_provider in policy.MODELS_BY_TASK.items():
+        if by_provider[policy.PROVIDER_OPENROUTER] in policy.PROVIDER_PREFERENCE_BY_MODEL:
+            assert policy.FALLBACK_MODELS_BY_TASK.get(task, {}).get(policy.PROVIDER_OPENROUTER), task
+    fallbacks = {model for by_provider in policy.FALLBACK_MODELS_BY_TASK.values() for model in by_provider.values()}
+    assert not fallbacks & set(policy.PROVIDER_PREFERENCE_BY_MODEL)
 
 
 def test_only_transient_statuses_are_retried():

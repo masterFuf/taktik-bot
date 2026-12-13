@@ -158,6 +158,29 @@ def test_a_retired_model_moves_at_once(monkeypatch, shot, refusal):
     assert result["model"] == FALLBACK
 
 
+def test_the_classifier_is_held_to_the_backends_it_was_measured_on(monkeypatch, shot):
+    network = _Network(monkeypatch, {PRIMARY: [_served(PRIMARY)], FALLBACK: [_served(FALLBACK)]})
+
+    _classify(_Ledger(), shot)
+
+    pinned = network.requests[0]["provider"]
+    assert pinned == policy.PROVIDER_PREFERENCE_BY_MODEL[PRIMARY]
+    assert pinned["allow_fallbacks"] is False and pinned["order"]
+
+
+def test_its_backends_refusing_moves_to_the_fallback_model_on_the_general_preference(monkeypatch, shot):
+    """What OpenRouter answers when no pinned backend can serve: a 404, never an unmeasured backend."""
+    gone = _refusal(404, f'{{"error":{{"message":"No endpoints found for {PRIMARY}."}}}}')
+    network = _Network(monkeypatch, {PRIMARY: [gone], FALLBACK: [_served(FALLBACK)]})
+
+    result = _classify(_Ledger(), shot)
+
+    assert network.models == [PRIMARY, FALLBACK]
+    assert network.waits == []
+    assert network.requests[1]["provider"] == policy.PROVIDER_PREFERENCE
+    assert result["model"] == FALLBACK
+
+
 def test_no_answer_at_all_moves_to_the_fallback(monkeypatch, shot):
     network = _Network(monkeypatch, {PRIMARY: [urllib.error.URLError("timed out")], FALLBACK: [_served(FALLBACK)]})
 

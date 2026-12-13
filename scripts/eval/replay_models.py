@@ -301,7 +301,7 @@ def service_on(model: str, credential: AICredential, spend: SpendCapture, taxono
                                niche_taxonomy=taxonomy)
     service.model_analysis = model
     service.model_classification = model
-    # A bench measures the model it names: Luna answering in its place would be scored as that model.
+    # A bench measures the model it names: the task's fallback answering in its place would be scored as that model.
     service.fallback_classification = None
     service.model_generation = model
     # Both locks of a comment on the model named; the bench is how a model gets measured on them.

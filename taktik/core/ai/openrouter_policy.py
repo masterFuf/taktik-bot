@@ -8,10 +8,13 @@ of imports.
 
 # Models by task. Each task keeps its own constant, so one can move on its own measurement.
 MODEL_GENERATION = "qwen/qwen3.7-flash"  # reply in a thread / DM / persona / scheduler
-# Classify a profile from its screenshot. Benched on 100 real profiles against Opus: agreement on
-# the sub-niche 61 %, category 81 %, age 67 %, country 89 %, median 1.6 s, 0 errors, against 51, 74,
-# 52, 77 and 6.8 s for qwen, at three times its price (0.63 $ against 0.21 $ per account per month).
-MODEL_CLASSIFICATION = "particle-ai/particle-1"
+# Classify a profile from its screenshot. Benched on 5 000 real profiles, with the production prompt
+# and inputs, against the classification Particle-1 had stored for each: same category 86.3 %, same
+# sub-niche 70.8 %; on 60 disagreements judged blind, right 22 times against 21 for Particle-1; median
+# 3.0 s, 0 errors; 72 micro-dollars a profile, 0.018 $ per account per day for 250 profiles against
+# 0.043 $. Its two faults on that bench, a pair outside the taxonomy (61 against 20) and too many
+# personal blogs (828 against 474), are answered by `classify_profile_niche`.
+MODEL_CLASSIFICATION = "qwen/qwen4-35b-a3b"
 # Post description. qwen was benched on 30 real posts and wrote the description in English
 # on 20 of them, against 0 for this model: the switch was refused on that measurement.
 MODEL_ANALYSIS = "google/gemini-3.1-flash-lite"
@@ -59,12 +62,15 @@ PROVIDER_PREFERENCE = {
     "allow_fallbacks": True,
 }
 
-# The upstreams of a model whose measure was made on them, tried in this order and no other: a call never
-# lands on a backend nobody measured. Qwen 4 is served by a dozen backends quantized from 4 to 16 bits; its
-# bench of 2026-12-13 was served by Darkbloom (int4) on 270 calls of 272 and Chutes (fp4) on 2. A model
-# absent here takes PROVIDER_PREFERENCE.
+# A model held to the backends it was measured on, in place of the preference above. Another backend
+# serves the same weights at another precision (int4, fp4, fp8...), which is a model nobody measured.
+# Pinned with no fallback: when none of them answers, OpenRouter refuses with 404, which moves the
+# call to the task's fallback model (below), never to an unmeasured backend. Qwen 4 on its 5 000
+# profiles: Darkbloom (int4) served 4 983 calls, Chutes (fp4) 17. The comment decision is the same model
+# (MODEL_COMMENT_DECISION) and takes this pin with it: its own bench was served by Darkbloom on 270 calls
+# of 272 and Chutes on 2. One entry per model, so a model never has two pins.
 PROVIDER_PREFERENCE_BY_MODEL = {
-    MODEL_COMMENT_DECISION: {"order": ["darkbloom", "chutes"], "allow_fallbacks": False},
+    MODEL_CLASSIFICATION: {"order": ["darkbloom", "chutes"], "allow_fallbacks": False},
 }
 
 # ------------------------------------------------------------------------------- providers
@@ -117,9 +123,10 @@ MEASURED_MODEL_REQUIRED_TASKS = (TASK_COMMENT_DECISION, TASK_COMMENT_WRITING)
 
 # The model a task falls back on when its own did not respond, by task and by provider. A task or
 # a provider absent here never moves: one model failing its call must not change what writes to a
-# person. Luna agreed with Opus as well as Particle-1 on the niche (sub-niche 63 %, category 82 %) and
-# less on age and country (49 %, 72 %), at 0.66 $ per account per month, 0 errors on the same profiles.
-MODEL_CLASSIFICATION_FALLBACK = "openai/gpt-6-luna"
+# person. Particle-1 classified before Qwen 4: benched on 100 real profiles against Opus (sub-niche
+# 61 %, category 81 %, age 67 %, country 89 %, 0 errors), it wrote the 5 000 classifications Qwen 4
+# was measured against, and its one backend needs no pin.
+MODEL_CLASSIFICATION_FALLBACK = "particle-ai/particle-1"
 FALLBACK_MODELS_BY_TASK = {
     TASK_CLASSIFICATION: {PROVIDER_OPENROUTER: MODEL_CLASSIFICATION_FALLBACK},
 }
