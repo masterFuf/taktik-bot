@@ -35,11 +35,12 @@ from ..spend import (
     normalize_spend_kind,
 )
 from ..comments.generation import CommentGenerationMixin
+from ..look import LookMixin
 # Models, retry schedule, reasoning and routing: declared once in `openrouter_policy.py`, which
 # the desktop app's copy is generated from.
 from ..openrouter_policy import (
+    COMMENT_TASKS,
     FALLBACK_MODELS_BY_TASK,
-    MEASURED_MODEL_REQUIRED_TASKS,
     MODEL_ANALYSIS,
     MODEL_CLASSIFICATION,
     MODEL_GENERATION,
@@ -60,6 +61,7 @@ from ..openrouter_policy import (
     TASK_COMMENT_DECISION,
     TASK_COMMENT_WRITING,
     TASK_GENERATION,
+    TASK_LOOK,
 )
 from ..credential import check_key_for
 from ..written_language import language_outside
@@ -346,7 +348,7 @@ def _paid(costs: list) -> Optional[float]:
     return sum(known) if known else None
 
 
-class AIService(CommentGenerationMixin):
+class AIService(CommentGenerationMixin, LookMixin):
     """The Bot's AI operations, on the provider of its key (OpenRouter or Anthropic)."""
 
     def __init__(self, api_key: str, ipc=None, text_model: str = None, vision_model: str = None,
@@ -376,8 +378,11 @@ class AIService(CommentGenerationMixin):
         self.model_comment_decision = MODELS_BY_TASK[TASK_COMMENT_DECISION][provider]
         self.model_comment_writing = MODELS_BY_TASK[TASK_COMMENT_WRITING][provider]
         self.comment_models_measured = all(
-            MODEL_STATUS_BY_TASK[task][provider] == MODEL_MEASURED for task in MEASURED_MODEL_REQUIRED_TASKS
+            MODEL_STATUS_BY_TASK[task][provider] == MODEL_MEASURED for task in COMMENT_TASKS
         )
+        # The look at a picture of several items (`ai/look.py`), on its measured model or not at all.
+        self.model_look = MODELS_BY_TASK[TASK_LOOK][provider]
+        self.look_model_measured = MODEL_STATUS_BY_TASK[TASK_LOOK][provider] == MODEL_MEASURED
         policy_models = {self.model_analysis, self.model_classification, self.model_generation}
         for parameter, requested in (("text_model", text_model), ("vision_model", vision_model)):
             if requested and requested not in policy_models:
