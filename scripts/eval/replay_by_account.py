@@ -11,10 +11,9 @@ Two tasks, the two where a model choice changes what goes out:
     screenshot and bio production used, through `classify_profile_niche`. The reference is the
     judge model answering the same production prompt; each arm is scored on agreement with it.
   - `post`: the posts THIS account commented on with AI. Each post is described again from its
-    screenshot (`analyze_post`), then each description is handed to the comment writer
-    (`generate_smart_comment`, in the account's own voice), because the writer never sees the
-    image: a wrong description is a wrong comment, and the anchor check cannot catch it. A judge
-    that DOES see the image grades every description and every comment, blind.
+    screenshot (`analyze_post`), and the comment writer (`generate_smart_comment`, the second lock,
+    in the account's own voice) writes on the same screenshot and caption: it sees the image itself.
+    A judge that sees the image too grades every description and every comment, blind.
 
 Arms (`ARMS`): the production models through OpenRouter (A0), then Claude through Anthropic, with
 reasoning off or on. Reasoning is a bench-only switch of the transport (`reasoning_effort`). Any other
@@ -22,7 +21,7 @@ model joins as `<provider>:<model id>` (`openrouter:google/gemini-3.8-flash`); `
 the descriptions alone.
 
 What the replay leaves out, and says so: the comment thread read on screen (not stored) and the
-relevance decision (every arm writes a comment so that every arm can be judged).
+first lock (every arm writes a comment so that every arm can be judged).
 
 Usage
 -----
@@ -67,6 +66,7 @@ from replay_models import (  # noqa: E402 — the bench's own tools, one copy of
     service_on,
     unwrap,
 )
+from taktik.core.ai.comments.double_lock import VERDICT_COMMENT, CommentDecision  # noqa: E402
 from taktik.core.ai.credential import KEY_ENV, AICredential  # noqa: E402
 from taktik.core.ai.factory import build_ai_service  # noqa: E402
 from taktik.core.ai.openrouter_policy import PROVIDER_ANTHROPIC, PROVIDER_OPENROUTER  # noqa: E402
@@ -294,21 +294,25 @@ def describe(service: Any, case: Dict[str, Any]) -> Dict[str, Any]:
         return {"success": False, "error": str(exc)}
 
 
-def write_comment(service: Any, case: Dict[str, Any], description: str, persona: Optional[Dict[str, Any]],
+#: The first lock's yes, given to every writer arm: the bench grades what each one writes.
+EVERY_ARM_WRITES = CommentDecision(VERDICT_COMMENT, reason="bench: every arm writes, so that every arm is judged")
+
+
+def write_comment(service: Any, case: Dict[str, Any], persona: Optional[Dict[str, Any]],
                   recent: List[str], gender: str) -> Dict[str, Any]:
     row = case["row"]
     try:
         return service.generate_smart_comment(
-            post_description=description, username=row["author"] or "unknown",
-            niche=(persona or {}).get("niche") or "general", language=row["language"] or "auto",
-            post_caption=row["post_caption"] or "", account_persona=persona, platform="instagram",
-            app_language="fr", recent_comments=recent, target_gender=gender,
+            row["author"] or "unknown", post_screenshot_path=str(case["shot"]),
+            post_caption=row["post_caption"] or "", language=row["language"] or "auto",
+            niche=(persona or {}).get("niche") or "general", account_persona=persona, platform="instagram",
+            app_language="fr", recent_comments=recent, target_gender=gender, decision=EVERY_ARM_WRITES,
         ) or {}
     except Exception as exc:  # noqa: BLE001
         return {"success": False, "error": str(exc)}
 
 
-JUDGE_SYSTEM = """You grade an Instagram growth tool, blind. You see a post (its screenshot and the author's caption), several DESCRIPTIONS of it written by different models, and several COMMENTS other models wrote to publish under it, in the voice of the account described below. The comment writers never saw the image: they only had the caption and one of the descriptions.
+JUDGE_SYSTEM = """You grade an Instagram growth tool, blind. You see a post (its screenshot and the author's caption), several DESCRIPTIONS of it written by different models, and several COMMENTS other models wrote to publish under it, in the voice of the account described below. The comment writers saw the post's image and its caption.
 
 Grade each description:
 - faithful: 2 = everything stated is visible or in the caption; 1 = a minor inaccuracy or a key element missed; 0 = states something false about the post (wrong subject, invented object, misread text)
@@ -402,22 +406,19 @@ def run_posts(account: str, legacy_id: int, cases: List[Dict[str, Any]], conn: s
             records[f"D:{arm.key}"] = {"step": "description", "arm": arm.key, "label": arm.label,
                                        **measured(services[arm.key], spend, before, started),
                                        "text": descriptions[arm.key], "error": answer.get("error")}
-        for described_by in arms:
-            if not descriptions[described_by.key]:
-                continue
-            for writer in writer_arms:
-                paid(spend, budget, f"post {row['id']} comment {described_by.key}>{writer.key}")
-                before, started = spend.total_usd, time.time()
-                answer = write_comment(services[writer.key], case, descriptions[described_by.key],
-                                       persona, recent, gender)
-                key = f"{described_by.key}>{writer.key}"
-                comments[key] = answer.get("comment") or ""
-                records[f"C:{key}"] = {
-                    "step": "comment", "described_by": described_by.key, "writer": writer.key,
-                    **measured(services[writer.key], spend, before, started), "text": comments[key],
-                    "anchor_ok": answer.get("anchor_ok"), "used_safe_comment": answer.get("used_safe_comment"),
-                    "agreement_fixes": answer.get("agreement_fixes"), "error": answer.get("error"),
-                }
+        for writer in writer_arms:
+            paid(spend, budget, f"post {row['id']} comment {writer.key}")
+            before, started = spend.total_usd, time.time()
+            answer = write_comment(services[writer.key], case, persona, recent, gender)
+            comments[writer.key] = answer.get("comment") or ""
+            records[f"C:{writer.key}"] = {
+                "step": "comment", "writer": writer.key,
+                **measured(services[writer.key], spend, before, started), "text": comments[writer.key],
+                "anchor_source": answer.get("anchor_source"), "anchor_ok": answer.get("anchor_ok"),
+                "used_safe_comment": answer.get("used_safe_comment"),
+                "agreement_fixes": answer.get("agreement_fixes"), "skip_stage": answer.get("skip_stage"),
+                "error": answer.get("error"),
+            }
         # Blind: neutral labels, shuffled, the key kept on our side only.
         order = random.Random(f"{row['id']}").sample
         d_keys = order(list(descriptions), len(descriptions))
