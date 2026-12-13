@@ -48,9 +48,16 @@ def test_only_the_classification_at_openrouter_has_a_fallback():
 
 
 def test_a_pinned_model_serves_only_tasks_with_a_fallback_model_and_no_fallback_is_pinned():
-    """A pin without a fallback model behind it would fail every call of a run the day its backends do."""
+    """A pin without a fallback model behind it would fail every call of a run the day its backends do.
+
+    Except for a task that runs on its measured model or not at all (`MEASURED_MODEL_REQUIRED_TASKS`, the
+    two locks of a comment): a fallback would be a model nobody measured for it, and its failure is a post
+    left without comment, never a run that fails."""
     assert policy.MODEL_CLASSIFICATION in policy.PROVIDER_PREFERENCE_BY_MODEL
     for task, by_provider in policy.MODELS_BY_TASK.items():
+        if task in policy.MEASURED_MODEL_REQUIRED_TASKS:
+            assert not policy.FALLBACK_MODELS_BY_TASK.get(task), task
+            continue
         if by_provider[policy.PROVIDER_OPENROUTER] in policy.PROVIDER_PREFERENCE_BY_MODEL:
             assert policy.FALLBACK_MODELS_BY_TASK.get(task, {}).get(policy.PROVIDER_OPENROUTER), task
     fallbacks = {model for by_provider in policy.FALLBACK_MODELS_BY_TASK.values() for model in by_provider.values()}
