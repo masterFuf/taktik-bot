@@ -4,6 +4,8 @@ from typing import Any
 
 from loguru import logger
 
+from taktik.core.ai.factory import create_ai_service
+
 
 class LabRunIdentity:
     """What a run hands the production classes it builds as their `automation`: the account their
@@ -36,6 +38,10 @@ class ActionBundle:
     #: An action that builds its own manager (`app.launch`) must pass it on: a manager without a
     #: serial falls back to the first phone of `adb devices`.
     device_id = None
+
+    #: The AI service of the session (`AIService`), built from the `ai` block of its config by
+    #: `attach_ai_service`; None when the app sent no usable key. An action that needs it says so.
+    ai = None
 
     #: Components whose work is recorded against an account. Anything the bundle builds
     #: that is not in here writes nothing, so it needs no identity.
@@ -88,6 +94,27 @@ def attach_device_id(bundle, device_id) -> None:
         bundle.device_id = device_id or None
     except (AttributeError, TypeError):
         pass
+
+
+def attach_ai_service(bundle, ai_config) -> None:
+    """Build the session's AI service from its config `ai` block, the way every run builds it
+    (`create_ai_service`), and hand it to the bundle. No IPC: the Lab session declares no
+    `ai_spend` line, the spend stays in the log. A block the factory refuses (unknown provider,
+    a key of another provider) leaves the bundle without AI and says why; the session goes on.
+    Never raises for a bundle that cannot carry it (a test stub), as `attach_device_id`."""
+    def log(level: str, message: str) -> None:
+        logger.log(level.upper(), f"Lab AI: {message}")
+
+    try:
+        _enabled, service = create_ai_service(ai_config=ai_config or {}, log=log,
+                                              ready_message="AI service ready")
+    except ValueError as exc:
+        logger.warning(f"Lab AI: no AI service for this session, the ai block is refused: {exc}")
+        service = None
+    try:
+        bundle.ai = service
+    except (AttributeError, TypeError) as exc:
+        logger.debug(f"Lab AI: this bundle carries no AI service ({type(bundle).__name__}): {exc}")
 
 
 def bundle_raw_device(bundle):
@@ -146,5 +173,5 @@ def resolve_lab_account_id(params):
         return None
 
 
-__all__ = ["ActionBundle", "LabRunIdentity", "attach_device_id", "bundle_device_id", "open_bot_base",
+__all__ = ["ActionBundle", "LabRunIdentity", "attach_ai_service", "attach_device_id", "bundle_device_id", "open_bot_base",
            "resolve_lab_account_id"]

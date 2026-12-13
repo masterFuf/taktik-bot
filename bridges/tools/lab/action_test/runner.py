@@ -23,7 +23,7 @@ from bridges.tools.lab.action_test.artifacts import (
     resolve_session_invariant_context,
     write_action_report,
 )
-from bridges.tools.lab.action_test.action_bundle import attach_device_id, open_bot_base
+from bridges.tools.lab.action_test.action_bundle import attach_ai_service, attach_device_id, open_bot_base
 from bridges.tools.lab.action_test.language import LabLanguage
 from bridges.tools.lab.action_test.tracing import SelectorTracer, TracedSelector
 
@@ -99,6 +99,7 @@ def run_action_test_bridge(config: dict, action_registry: dict, create_device_fa
         device_facade = create_device_facade(raw_device)
         bundle = build_action_bundle(device_facade)
         attach_device_id(bundle, device_id)
+        attach_ai_service(bundle, config.get("ai"))
     except Exception as exc:
         emit({"type": "result", "success": False, "message": f"Action init failed: {exc}\n{traceback.format_exc()}"})
         sys.exit(1)
