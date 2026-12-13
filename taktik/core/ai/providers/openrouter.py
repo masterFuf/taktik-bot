@@ -46,6 +46,7 @@ from ..openrouter_policy import (
     PROVIDER_ANTHROPIC,
     PROVIDER_OPENROUTER,
     PROVIDER_PREFERENCE,
+    PROVIDER_PREFERENCE_BY_MODEL,
     RATE_LIMIT_BACKOFF_SECONDS,
     REASONING_MINIMAL,
     REASONING_OFF,
@@ -66,8 +67,8 @@ from .transport import COST_BILLED, ModelCall, ModelTransport, post_json, refusa
 #
 #   - Profile classification is benched against a reference, field by field. On 2026-09-09 it left
 #     the analysis model for qwen on 60 real cases; on 2026-10-31 it left qwen for Particle-1 on 100
-#     real profiles against Opus (the figures are in `openrouter_policy.py`), and Luna, close behind,
-#     became its fallback.
+#     real profiles against Opus; on 2026-12-13 it left Particle-1 for Qwen 4 on 5 000 real profiles,
+#     and Particle-1 became its fallback (the figures are in `openrouter_policy.py`).
 #   - Post analysis is not a field-by-field answer a bench can score: it is free text, and that text
 #     is fed to the comment writer as `post_description`. Switching it blind would let a worse
 #     description degrade comments through the back door, the one part of the product where being
@@ -126,6 +127,12 @@ VISION_IMAGE_MAX_EDGE = 768
 # OpenRouter skips those names (documentation read on 2026-10-31). Particle-1 has one backend, Luna
 # seven; on the 100 profiles of 2026-10-31, the prefix came from the cache on 87 and 99 calls. A manual
 # order also turns off OpenRouter's sticky routing, which Luna's cache did not need on that bench.
+#
+# PROVIDER_PREFERENCE_BY_MODEL: the exception, a model held to the backends it was measured on. What
+# made the pin above too risky no longer holds for such a model: the task it serves has a fallback
+# MODEL, and OpenRouter answers a pin it cannot serve with a 404 (checked on 2026-12-13 with a slug
+# that does not exist and with a provider that does not host the model), which moves the call to
+# that fallback at once. The fallback model is not pinned: the pin is looked up by the model called.
 #
 # RATE_LIMIT_BACKOFF_SECONDS: waits before retrying a transient failure. Two, growing: the
 # upstream says "retry shortly", and a burst typically clears within seconds.
@@ -205,7 +212,7 @@ class OpenRouterTransport:
                 # regression that silently kills caching reads exactly like a working setup.
                 "usage": {"include": True},
                 "reasoning": reasoning,
-                "provider": PROVIDER_PREFERENCE,
+                "provider": PROVIDER_PREFERENCE_BY_MODEL.get(call.model, PROVIDER_PREFERENCE),
             }).encode("utf-8")
 
         # Every call here asks for a JSON answer, never for a train of thought, and nothing
