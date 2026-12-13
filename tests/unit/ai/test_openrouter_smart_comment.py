@@ -8,6 +8,7 @@ comments as counter-examples.
 
 import time as _time
 
+from taktik.core.ai.comments.decisions import COMMENT_MAX_LENGTH
 from taktik.core.ai.openrouter_policy import COMMENT_WRITING_MAX_TOKENS
 from taktik.core.ai.providers.openrouter import AIService
 from unit.ai_comment_models import two_locks, written
@@ -94,7 +95,16 @@ def test_prompt_carries_todays_date_and_time_check():
     assert "TIME CHECK" in models.writer_system()
 
 
+def test_prompt_gives_the_writer_the_length_a_published_comment_is_held_to():
+    """A comment longer than the limit is never published (`is_comment_refusal`): the writer is told that
+    limit, both texts it writes, so that a good comment is not lost for its length alone."""
+    ai, models = two_locks()
+    _comment(ai, language="en", app_language="en")
+    assert f"at most {COMMENT_MAX_LENGTH} characters" in models.writer_system()
+
+
 def test_prompt_carries_publish_label_when_known():
+
     ai, models = two_locks()
     _comment(ai, language="en", app_language="en", post_published="il y a 20 heures")
     assert 'The post was published: "il y a 20 heures"' in models.writer_system()

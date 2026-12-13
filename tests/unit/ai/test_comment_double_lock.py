@@ -38,7 +38,7 @@ from taktik.core.contract.shared import (
     COMMENT_SKIP_WRITER_DECLINED,
     COMMENT_SKIP_WRITER_FAILED,
 )
-from unit.ai_comment_models import DECISION_ADULT, DECISION_OTHER, DECISION_YES, two_locks, written
+from unit.ai_comment_models import DECISION_ADULT, DECISION_OTHER, DECISION_YES, block_texts, two_locks, written
 
 CAPTION = "Nouvelle carte d'automne : tarte aux figues et noisettes torréfiées"
 YES, NO_ADULT, NO_OTHER = DECISION_YES, DECISION_ADULT, DECISION_OTHER
@@ -200,10 +200,26 @@ def test_the_first_lock_says_the_kinds_of_refusal_and_asks_the_post_language():
     ai.decide_comment(PostToJudge("post.png", caption=CAPTION, author="someone"),
                       account_persona={"niche": "pâtisserie", "displayName": "Atelier"})
 
-    system = models.calls[0]["system"]
+    system = "".join(block_texts(models.calls[0]["system"]))
     assert '"adult"' in system and '"other"' in system and "post_language" in system
     assert "Swimwear at the beach" in system
     assert CAPTION in models.calls[0]["user"]
+
+
+def test_the_first_lock_answers_the_measured_prompt_the_writer_answers_too():
+    """The first lock was measured answering the writer's own prompt (the account's voice, the writing
+    rules, the rules of a post not to comment), asked for its decision only. Given the rules of a post
+    not to comment and the account's niche and audience alone, it declined 8 of 18 draws on posts any
+    professional of the niche comments, and commented one of 22 it must not."""
+    ai, models = service({policy.MODEL_COMMENT_DECISION: YES, policy.MODEL_COMMENT_WRITING: written()})
+    comment_on(ai, account_persona={"niche": "pâtisserie", "displayName": "Atelier",
+                                    "tonePersonality": "chaleureux", "targetAudience": "des pros"})
+
+    decision, writer = (block_texts(call["system"]) for call in models.calls)
+    assert decision[0] == writer[0]                    # the same stable half, voice and rules
+    assert "You are commenting AS Atelier" in decision[0]
+    assert '"refusal"' in decision[-1] and '"comment"' not in decision[-1]
+    assert models.calls[0]["user"].endswith("Decide.")
 
 
 def test_a_decision_is_taken_when_a_comment_is_planned_and_only_then():

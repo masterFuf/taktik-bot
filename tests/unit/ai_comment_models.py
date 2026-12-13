@@ -54,7 +54,14 @@ class FakeModels:
 
     def writer_system(self) -> str:
         """The second lock's system prompt, its two cache halves joined."""
-        return "".join(block.get("text", "") for block in self.writer_call()["system"])
+        return "".join(block_texts(self.writer_call()["system"]))
+
+
+def block_texts(system_prompt: Any) -> List[str]:
+    """A system prompt as the texts of its blocks: one for a plain string, two for the cache halves."""
+    if isinstance(system_prompt, str):
+        return [system_prompt]
+    return [block.get("text", "") for block in system_prompt]
 
 
 def two_locks(writer_answer: Any = None, *, decision_answer: Any = DECISION_YES,

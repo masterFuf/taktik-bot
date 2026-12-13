@@ -13,15 +13,16 @@ never a generic one. Of the refusals, `adult` is the one that stops more than th
 of a profile's posts gives such a post no like either and leaves the profile.
 
 This module holds what the decision is made of, with no provider and no platform: the post judged
-(`PostToJudge`), the answer (`CommentDecision`), its prompt and its reading. The call itself is
-`CommentGenerationMixin.decide_comment`, which sends this prompt with the post's image.
+(`PostToJudge`), the answer (`CommentDecision`), the rules of its answer and its reading. The call
+itself is `CommentGenerationMixin.decide_comment`: it asks the writer's own prompt, with these rules
+and this answer in place of the comment, and sends it with the post's image.
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional, Tuple
+from typing import Optional
 
 from loguru import logger
 
@@ -136,7 +137,7 @@ this niche would naturally and safely react to this post in public. When in doub
 """
 
 # What only the first lock says on a refusal: its kind, since `adult` stops the like as well.
-_REFUSAL_RULES = """
+REFUSAL_RULES = """
 When should_comment is false, say in "refusal" which kind of refusal it is:
 - "adult": nudity or near-nudity, a sexual object or sex toy, lingerie or boudoir shots, or a sexual innuendo,
   in the image or in the caption. The account must not even like such a post.
@@ -150,38 +151,16 @@ lowercase two-letter ISO 639-1 code ("fr", "en", "nl"), or "" when there are no 
 """
 
 
-def decision_prompts(post: PostToJudge, *, niche: str, account_persona: Optional[Mapping[str, Any]],
-                     platform_label: str, reason_language_name: str) -> Tuple[str, str]:
-    """The system prompt and the user text of the first lock, for the post's image to go with.
-
-    One block, no cache split: nothing in it changes between two posts of a run, and the post's
-    words travel in the user text.
-    """
-    persona = account_persona or {}
-    who = persona.get("displayName") or "this account"
-    about = [f'The account is {who}, a "{niche}" account on {platform_label}.']
-    if persona.get("objective"):
-        about.append(f"Its goal: {persona['objective']}.")
-    if persona.get("targetAudience"):
-        about.append(f"Its audience: {persona['targetAudience']}.")
-    system = (
-        f"You decide, for one {platform_label} account, whether it comments the post you are shown.\n"
-        "You SEE the post's image yourself and read its caption: there is no separate description of it.\n"
-        f"{' '.join(about)}\n"
-        f"{COMMENT_DECISION_RULES}{_REFUSAL_RULES}\n"
-        "Respond with ONLY a JSON object, on a single line, nothing else:\n"
+def decision_answer_schema(reason_language_name: str) -> str:
+    """What the first lock answers. It is asked the writer's own prompt, the one measured on 2026-12-13 (the
+    account's voice, the writing rules, the rules of a post not to comment), with `REFUSAL_RULES` and this
+    answer in place of the comment: its decision, the kind of a refusal and the post's language, no text."""
+    return (
         '{"should_comment": false, "refusal": "adult" or "other", "post_language": "<code or empty>", '
         f'"decision_reason": "<one short sentence in {reason_language_name}>"}} or '
         '{"should_comment": true, "refusal": "", "post_language": "<code or empty>", '
         f'"decision_reason": "<one short sentence in {reason_language_name}>"}}'
     )
-    parts = []
-    if post.caption:
-        parts.append(f'The author\'s caption: "{post.caption[:1000]}"')
-    if post.published:
-        parts.append(f'Published: "{post.published[:120]}"')
-    parts.append("Decide.")
-    return system, "\n\n".join(parts)
 
 
 def read_decision(raw: str, *, author: str = "") -> CommentDecision:
@@ -218,6 +197,7 @@ __all__ = [
     "CommentDecision",
     "PostToJudge",
     "REFUSAL_ADULT",
+    "REFUSAL_RULES",
     "REFUSAL_OTHER",
     "UNAVAILABLE_FAILED",
     "UNAVAILABLE_NO_IMAGE",
@@ -226,7 +206,7 @@ __all__ = [
     "VERDICT_COMMENT",
     "VERDICT_DECLINE",
     "VERDICT_UNAVAILABLE",
-    "decision_prompts",
+    "decision_answer_schema",
     "no_decision",
     "post_needs_decision",
     "read_decision",

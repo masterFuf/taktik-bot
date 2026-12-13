@@ -788,7 +788,7 @@ def _post(caption, **extra):
 
 
 def test_the_post_is_judged_then_written_from_one_reading(monkeypatch):
-    from unit.ai_comment_models import two_locks, written
+    from unit.ai_comment_models import block_texts, two_locks, written
     from taktik.core.ai.openrouter_policy import MODEL_COMMENT_DECISION, MODEL_COMMENT_WRITING
 
     captured = {}
@@ -809,6 +809,8 @@ def test_the_post_is_judged_then_written_from_one_reading(monkeypatch):
     assert "16 juillet" in writer["user"]
     # The account's recent comments reached the anti-tic guard.
     assert "Le rendu est top" in models.writer_system()
+    # Both locks answer the same stable half, in the language the comment will be written in.
+    assert block_texts(decision["system"])[0] == block_texts(writer["system"])[0]
     assert captured["posted"]["comment_text"] == "Ce tournage du clip à Lyon donne envie"
     assert captured["posted"]["ai_metadata"]["model"] == MODEL_COMMENT_WRITING
     meta = captured["captures"][0]["meta"]

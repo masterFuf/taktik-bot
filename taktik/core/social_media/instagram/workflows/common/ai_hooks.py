@@ -273,6 +273,7 @@ def judge_post_for_comment(
         PostToJudge(read["screenshot_path"], caption=read["caption"], published=read["published"],
                     author=username or "", platform="instagram"),
         account_persona=persona, niche=(persona or {}).get("niche") or "general", app_language=language,
+        language=comment_lang,
     )
     read["decision"] = decision
     if not decision.comment_allowed:

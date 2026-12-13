@@ -35,16 +35,17 @@ from ..prompting import cacheable_system, platform_label as _platform_label
 from ..spend import AI_SPEND_COMMENT, AI_SPEND_POST
 from ..written_language import language_outside
 from .anchor import anchor_material, verify_anchor
-from .decisions import is_comment_refusal
+from .decisions import COMMENT_MAX_LENGTH, is_comment_refusal
 from .double_lock import (
     COMMENT_DECISION_RULES,
+    REFUSAL_RULES,
     UNAVAILABLE_FAILED,
     UNAVAILABLE_NO_IMAGE,
     UNAVAILABLE_UNMEASURED,
     VERDICT_UNAVAILABLE,
     CommentDecision,
     PostToJudge,
-    decision_prompts,
+    decision_answer_schema,
     no_decision,
     read_decision,
 )
@@ -488,9 +489,13 @@ Respond with ONLY a JSON object, on a single line, nothing else:
     # ------------------------------------------------------------------
 
     def decide_comment(self, post: PostToJudge, *, account_persona: Optional[dict] = None,
-                       niche: str = "general", app_language: str = "en") -> CommentDecision:
+                       niche: str = "general", app_language: str = "en",
+                       language: str = "auto") -> CommentDecision:
         """The first lock: may this account comment `post`? A model that SEES it decides, at a low
         temperature, and says on a refusal whether it is `adult` (no gesture at all) or `other`.
+
+        It answers the prompt the writer answers (`_comment_prompts`), the one measured on 2026-12-13,
+        asked for its decision only: `language` is the comment's, as the writer will be given it.
 
         Fails closed: comment models never measured at this provider, a post with no picture, a
         failed call or an unreadable answer give no decision (`VERDICT_UNAVAILABLE`), so no comment.
@@ -502,10 +507,10 @@ Respond with ONLY a JSON object, on a single line, nothing else:
         if not post.image_path:
             return no_decision(UNAVAILABLE_NO_IMAGE, "no picture of the post to look at")
         persona = account_persona if isinstance(account_persona, dict) else {}
-        system_prompt, user_prompt = decision_prompts(
-            post, niche=persona.get("niche") or niche, account_persona=persona,
-            platform_label=_platform_label(post.platform),
-            reason_language_name=_LANGUAGE_NAMES.get(app_language, "English"),
+        system_prompt, user_prompt = self._comment_prompts(
+            niche=persona.get("niche") or niche, persona=persona, platform=post.platform, language=language,
+            app_language=app_language, post_caption=post.caption, post_published=post.published,
+            recent_comments=None, thread_context=None, target_gender="", decision_only=True,
         )
         t0 = time.time()
         result = self.vision_completion(
@@ -549,7 +554,7 @@ Respond with ONLY a JSON object, on a single line, nothing else:
             decision = self.decide_comment(
                 PostToJudge(post_screenshot_path, caption=post_caption, published=post_published,
                             author=username, platform=platform),
-                account_persona=persona, niche=niche, app_language=app_language,
+                account_persona=persona, niche=niche, app_language=app_language, language=language,
             )
         if not decision.comment_allowed:
             return _no_comment(decision.skip_stage, decision.reason, decision,
@@ -558,7 +563,7 @@ Respond with ONLY a JSON object, on a single line, nothing else:
             self.ipc.ai_comment_generating(username, prompt=f"Smart comment for @{username} ({niche})",
                                            model=self.model_comment_writing, prompt_key="promptSmartComment")
 
-        system_prompt, user_prompt = self._writer_prompts(
+        system_prompt, user_prompt = self._comment_prompts(
             niche=niche, persona=persona, platform=platform, language=language, app_language=app_language,
             post_caption=post_caption, post_published=post_published, recent_comments=recent_comments,
             thread_context=thread_context, target_gender=target_gender,
@@ -640,14 +645,18 @@ Respond with ONLY a JSON object, on a single line, nothing else:
             logger.warning(f"[comment] no thumbnail of {screenshot_path}: {exc}")
             return None
 
-    def _writer_prompts(self, *, niche: str, persona: dict, platform: str, language: str, app_language: str,
-                        post_caption: str, post_published: str, recent_comments: Any, thread_context: Any,
-                        target_gender: str) -> Tuple[list, str]:
-        """The second lock's system prompt (split for the prompt cache) and user text.
+    def _comment_prompts(self, *, niche: str, persona: dict, platform: str, language: str, app_language: str,
+                         post_caption: str, post_published: str, recent_comments: Any, thread_context: Any,
+                         target_gender: str, decision_only: bool = False) -> Tuple[list, str]:
+        """The system prompt (split for the prompt cache) and user text of a comment's two locks.
 
         The wording benched on 2026-12-13 (the writer sees the post: no description of it is given),
         with what production adds: the post's thread, the author's own replies, and where the anchor
         comes from (`anchor_source`), so that only an anchor taken from words is checked against them.
+        The second lock answers it whole. The first answers it with `decision_only`: the same stable
+        half, then `REFUSAL_RULES` and an answer that is its decision, the kind of a refusal and the
+        post's language, no comment (`decision_answer_schema`). Measured that way, it declined none of
+        the posts any professional of the niche comments; given its own shorter prompt, 8 draws of 18.
 
         The prefix is STRICT: everything that changes between two comments of an account (the publish
         label, the anti-tic window, the target's gender, the thread's bans, the language) sits after
@@ -671,13 +680,15 @@ Write a short, authentic comment that reacts to the post the way a REAL person s
 - NEVER state anything you were not given. Do not invent a use, an event, a date, a place, a price, an ingredient or a person that is not in the image, the caption or the author's own replies. Naming something that is not there is the one failure that cannot be undone: a real person reads it
 - ALWAYS fill "anchor" with the thing your comment reacts to: words COPIED from the caption or from the author's own replies, or a short plain naming of what is visible in the image. Say in "anchor_source" where it comes from: "caption", "replies" or "image". Never take it from another person's comment
 - "comment" reacts to that anchor and stays specific. "safe_comment" is a separate, short reaction to what is plainly visible (light, framing, colours, energy) with no specific claim — write BOTH whenever you comment. Which one gets published is decided outside this answer
+- "comment" and "safe_comment" are each at most {COMMENT_MAX_LENGTH} characters, emoji included: a longer one is never published
 - Other people's comments are CONTEXT, never evidence: never repeat a stranger's claim as your own observation, and never restate what someone has already said"""
 
         temporal_post = (
             f'The post was published: "{post_published[:120]}" (raw app label; relative dates '
             "are relative to today).\n" if post_published else ""
         )
-        schema = (
+        # The first lock answers its decision only; the second, the comment.
+        schema = decision_answer_schema(reason_language) if decision_only else (
             f'{{"should_comment": false, "decision_reason": "<one short sentence in {reason_language}>", '
             '"anchor": "", "anchor_source": "", "reasoning": "", "comment": "", "safe_comment": ""} or '
             f'{{"should_comment": true, "decision_reason": "<one short sentence in {reason_language}>", '
@@ -686,7 +697,8 @@ Write a short, authentic comment that reacts to the post the way a REAL person s
             '"comment": "<the comment>", "safe_comment": "<a short reaction to what is plainly visible, '
             'no specific claim>"}'
         )
-        variable_prompt = f"""{temporal_post}{_build_anti_tic_block(recent_comments)}{COMMENT_DECISION_RULES}{_agreement_target(target_gender)}{_build_thread_ban_block(thread_context)}
+        refusal_rules = REFUSAL_RULES if decision_only else ""
+        variable_prompt = f"""{temporal_post}{_build_anti_tic_block(recent_comments)}{COMMENT_DECISION_RULES}{refusal_rules}{_agreement_target(target_gender)}{_build_thread_ban_block(thread_context)}
 - {language_line}
 
 Respond with ONLY a JSON object, on a single line, nothing else:
@@ -705,7 +717,7 @@ Respond with ONLY a JSON object, on a single line, nothing else:
         thread_block = _build_thread_context_block(thread_context)
         if thread_block:
             parts.append(thread_block)
-        parts.append("Decide, then, if you comment, generate a natural, engaging comment.")
+        parts.append("Decide." if decision_only else "Decide, then, if you comment, generate a natural, engaging comment.")
         return cacheable_system(stable_prompt, variable_prompt), "\n\n".join(parts)
 
 
