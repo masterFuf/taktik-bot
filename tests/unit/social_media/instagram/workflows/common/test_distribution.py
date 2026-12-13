@@ -99,6 +99,30 @@ class TestSessionStop:
         assert [c[0] for c in calls] == ["a"]
 
 
+class TestBudgetSpent:
+    """Did the distribution stop because its budget was worked? The run's motive is named from it:
+    a source that ran dry on the way says nothing of a run whose budget the next ones worked."""
+
+    @pytest.mark.parametrize("mode", [DISTRIBUTION_BALANCED, DISTRIBUTION_SEQUENTIAL, DISTRIBUTION_INTERLEAVED])
+    def test_a_dry_source_made_up_by_the_next_spends_the_budget(self, mode):
+        run, _ = make_runner({"a": 18, "b": 100})
+        result = run_distributed(["a", "b"], 50, mode, run, batch_size=10)
+        assert result["processed"] == 50
+        assert result["budget_spent"] is True
+
+    @pytest.mark.parametrize("mode", [DISTRIBUTION_BALANCED, DISTRIBUTION_SEQUENTIAL, DISTRIBUTION_INTERLEAVED])
+    def test_sources_all_run_dry_leave_the_budget_unspent(self, mode):
+        run, _ = make_runner({"a": 18, "b": 20})
+        result = run_distributed(["a", "b"], 50, mode, run, batch_size=10)
+        assert result["processed"] == 38
+        assert result["budget_spent"] is False
+
+    def test_a_session_stop_leaves_the_budget_unspent(self):
+        run, _ = make_runner({"a": 100, "b": 100}, stop_on="a")
+        result = run_distributed(["a", "b"], 50, DISTRIBUTION_BALANCED, run)
+        assert result["budget_spent"] is False
+
+
 class TestEdges:
     def test_empty_sources(self):
         run, calls = make_runner({})
