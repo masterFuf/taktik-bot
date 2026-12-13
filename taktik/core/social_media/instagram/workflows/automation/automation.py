@@ -188,12 +188,23 @@ class InstagramAutomation:
         if failed_sources:
             detail = ", ".join(f"@{source} ({motive.code})" for source, motive in failed_sources.items())
             self.logger.warning(f"🎯 {len(failed_sources)}/{len(target_usernames)} source(s) not worked: {detail}")
-        # A run none of whose sources could be worked ends on their failure, never as a success.
-        if not last_stop_reason and failed_sources and not worked_sources:
-            last_stop_reason = list(failed_sources.values())[-1]
 
         if not getattr(self, 'session_finalized', False):
-            reason = last_stop_reason or stop_reasons.completed(outcome['processed'])
+            # The motive says why the RUN stopped, not why one of its targets did: the last
+            # motive a target gave used to win here, and a run that worked 56 profiles out of 56
+            # was filed `end_of_list_suggestions` (2026-12-12), read as a run that failed.
+            if outcome['budget_spent'] and not outcome['session_stop']:
+                # The whole budget was worked: a target that ran dry handed its share over.
+                reason = stop_reasons.completed(outcome['processed'])
+            elif last_stop_reason:
+                # A session motive stopped the run where it came, or every target ran dry before
+                # the budget was worked: the last motive given is the run's.
+                reason = last_stop_reason
+            elif failed_sources and not worked_sources:
+                # A run none of whose sources could be worked ends on their failure, never as a success.
+                reason = list(failed_sources.values())[-1]
+            else:
+                reason = stop_reasons.completed(outcome['processed'])
             # The STATUS follows the motive. This line used to say COMPLETED whatever had
             # happened, so a run that lost navigation after 44 seconds was filed exactly like one
             # that did its whole job — the motive said otherwise two fields away.
