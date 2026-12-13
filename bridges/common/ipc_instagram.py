@@ -1,5 +1,7 @@
 """Instagram-related IPC event helpers shared by bridge runtimes."""
 
+from typing import Dict, Optional
+
 
 class InstagramIpcMixin:
     """Emit Instagram events through the core IPC send primitive."""
@@ -69,7 +71,7 @@ class InstagramIpcMixin:
         self.send("unfollow_event", username=username, success=success)
 
     def profile_visit(self, username: str, followers: int = None, is_private: bool = False,
-                      source: dict = None) -> None:
+                      source: Optional[Dict[str, str]] = None) -> None:
         """Send profile visit event; `source` (kind and value) only when the run works sources."""
         data = {"username": username, "followers": followers, "is_private": is_private}
         if source:
