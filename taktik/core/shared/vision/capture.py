@@ -16,9 +16,14 @@ same way, and a black frame means the same thing everywhere.
 
 from __future__ import annotations
 
-from typing import Optional
+import os
+import tempfile
+from typing import Optional, Tuple
 
 from loguru import logger
+
+# Where the pictures shown to a model are kept for the run (overwritten by the next of the same name).
+AI_PICTURES_FOLDER = "taktik_ai"
 
 # A real screen — even one with a dark theme — carries text, avatars and icons, so its brightest
 # pixel is near 255. A frame whose BRIGHTEST pixel is still almost black was never drawn. The
@@ -97,3 +102,18 @@ def crop_jpeg_data_url(image, bounds, *, padding: int = 2, scale: int = 1, quali
     buffer = io.BytesIO()
     cropped.save(buffer, format="JPEG", quality=quality)
     return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def framed_picture(image, box: Tuple[int, int, int, int], size: Tuple[int, int]):
+    """The part of `image` (a PIL screenshot) inside `box` (left, top, right, bottom), scaled to `size`
+    (width, height), up or down (Lanczos: nothing is invented, the pixels are spread or merged)."""
+    from PIL import Image
+
+    return image.crop(box).convert("RGB").resize(size, resample=Image.Resampling.LANCZOS)
+
+
+def ai_picture_path(name: str) -> str:
+    """The path a picture shown to a model is saved at, under the system's temporary folder."""
+    folder = os.path.join(tempfile.gettempdir(), AI_PICTURES_FOLDER)
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, name)
