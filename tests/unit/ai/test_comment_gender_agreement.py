@@ -12,6 +12,7 @@ so the only honest instruction is to forbid the forms that would require it.
 
 from taktik.core.ai.comments.generation import _agreement_self, _agreement_target
 from taktik.core.ai.providers.openrouter import AIService
+from unit.ai_comment_models import two_locks
 
 
 def prompts(**kwargs):
@@ -21,22 +22,12 @@ def prompts(**kwargs):
     contract: anything naming the profile being written to belongs after the breakpoint, or
     every profile gets its own cache entry and the prefix is never read back.
     """
-    seen = {}
-    service = AIService(api_key="x" * 10)
-
-    def capture(model, messages, *a, **k):
-        blocks = messages[0]["content"] if messages else []
-        if isinstance(blocks, str):
-            blocks = [{"text": blocks, "cache_control": {}}]
-        seen["stable"] = "".join(b["text"] for b in blocks if b.get("cache_control"))
-        seen["variable"] = "".join(b["text"] for b in blocks if not b.get("cache_control"))
-        return {"success": True, "model": model, "cost_usd": 0.0,
-                "text": '{"anchor": "a", "comment": "c", "safe_comment": "s", "reasoning": "r"}'}
-
-    service._call_model = capture
-    service.generate_smart_comment(post_description="a photo", username="x", language="fr",
-                                   **kwargs)
-    return seen["stable"], seen["variable"]
+    service, models = two_locks()
+    service.generate_smart_comment("x", post_screenshot_path="post.png", language="fr", **kwargs)
+    blocks = models.writer_call()["system"]
+    stable = "".join(b["text"] for b in blocks if b.get("cache_control"))
+    variable = "".join(b["text"] for b in blocks if not b.get("cache_control"))
+    return stable, variable
 
 
 def test_our_own_gender_is_never_guessed():

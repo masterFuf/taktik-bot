@@ -368,6 +368,60 @@ TERM_EXCLUSION_EVENT = Event(
 )
 
 
+# Why the AI wrote no comment on a post: the `stage` of the `comment_skip` action (`instagram_action`), said
+# once for the bot that emits it and the app that says it. In the order a post meets them: what is read of
+# the post, the first lock (`ai/comments/double_lock.py`), the second, and the text written.
+#: The account's excluded terms leave the post out.
+COMMENT_SKIP_EXCLUDED_TERMS = "excluded_terms"
+#: No post framed to show the models, or neither picture nor caption to judge.
+COMMENT_SKIP_MISSING_CONTEXT = "missing_context"
+#: The caption is written in a language the account does not comment in.
+COMMENT_SKIP_CAPTION_LANGUAGE = "caption_language"
+#: No caption to tell, and the first lock reads the post in a language the account does not comment in.
+COMMENT_SKIP_POST_LANGUAGE = "post_language"
+#: The first lock refused: sexual content. In a profile's posts, the post gets no like and the profile is left.
+COMMENT_SKIP_POST_ADULT = "post_adult"
+#: The first lock refused, for any other reason (mourning, illness, outside the niche...).
+COMMENT_SKIP_POST_DECLINED = "post_declined"
+#: The first lock gave no decision (failed call, timeout, unreadable answer): no comment on a post not judged.
+COMMENT_SKIP_DECISION_FAILED = "decision_failed"
+#: The provider's models were never measured on comments (an Anthropic key alone): no comment by AI.
+COMMENT_SKIP_MODELS_UNMEASURED = "models_unmeasured"
+#: The post on screen is no longer the one the first lock judged.
+COMMENT_SKIP_POST_CHANGED = "post_changed"
+#: The second lock refused to write.
+COMMENT_SKIP_WRITER_DECLINED = "writer_declined"
+#: The second lock gave nothing usable (failed call, timeout, unreadable answer).
+COMMENT_SKIP_WRITER_FAILED = "writer_failed"
+#: The comment came back in another language than the one asked.
+COMMENT_SKIP_COMMENT_LANGUAGE = "comment_language"
+#: The comment is an apology of the model rather than a comment.
+COMMENT_SKIP_AI_REFUSAL = "ai_refusal"
+
+COMMENT_SKIP_STAGE = OneOf(
+    (
+        COMMENT_SKIP_EXCLUDED_TERMS, COMMENT_SKIP_MISSING_CONTEXT, COMMENT_SKIP_CAPTION_LANGUAGE,
+        COMMENT_SKIP_POST_LANGUAGE, COMMENT_SKIP_POST_ADULT, COMMENT_SKIP_POST_DECLINED,
+        COMMENT_SKIP_DECISION_FAILED, COMMENT_SKIP_MODELS_UNMEASURED, COMMENT_SKIP_POST_CHANGED,
+        COMMENT_SKIP_WRITER_DECLINED, COMMENT_SKIP_WRITER_FAILED, COMMENT_SKIP_COMMENT_LANGUAGE,
+        COMMENT_SKIP_AI_REFUSAL,
+    ),
+    name="CommentSkipStage",
+    doc="Why the AI wrote no comment on a post: the `stage` of a `comment_skip` action.",
+)
+
+#: The filter reason of a profile left for a post of sexual content (`COMMENT_SKIP_POST_ADULT`), stored like
+#: any filter reason: the next pass says the profile is already filtered, and why.
+PROFILE_LEFT_ADULT_CONTENT = "adult_content"
+
+PROFILE_LEFT_REASON = OneOf(
+    (PROFILE_LEFT_ADULT_CONTENT,),
+    name="ProfileLeftReason",
+    doc="Why the walk of a profile's posts left it before any gesture on a post: the reason of its `filter` "
+        "action and of its filtered row.",
+)
+
+
 __all__ = [
     "AI_COMMENT_DONE_EVENT",
     "AI_COMMENT_START_EVENT",
@@ -394,6 +448,22 @@ __all__ = [
     "network_reset_field",
     "BIOGRAPHY",
     "CAPTION",
+    "COMMENT_SKIP_AI_REFUSAL",
+    "COMMENT_SKIP_CAPTION_LANGUAGE",
+    "COMMENT_SKIP_COMMENT_LANGUAGE",
+    "COMMENT_SKIP_DECISION_FAILED",
+    "COMMENT_SKIP_EXCLUDED_TERMS",
+    "COMMENT_SKIP_MISSING_CONTEXT",
+    "COMMENT_SKIP_MODELS_UNMEASURED",
+    "COMMENT_SKIP_POST_ADULT",
+    "COMMENT_SKIP_POST_CHANGED",
+    "COMMENT_SKIP_POST_DECLINED",
+    "COMMENT_SKIP_POST_LANGUAGE",
+    "COMMENT_SKIP_STAGE",
+    "COMMENT_SKIP_WRITER_DECLINED",
+    "COMMENT_SKIP_WRITER_FAILED",
+    "PROFILE_LEFT_ADULT_CONTENT",
+    "PROFILE_LEFT_REASON",
     "EXCLUDED_TERM",
     "EXCLUDED_TERMS",
     "EXCLUDED_TERM_PLACE",

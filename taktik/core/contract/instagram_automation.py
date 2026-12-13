@@ -334,7 +334,9 @@ AI = Shape(
     doc="The AI of the run: comments, profile and post analysis, decision mode.",
     fields=(
         Field("enabled", "bool", "AI mode; without a key the run goes on without AI.", default=False, via=_AI_SERVICE),
-        Field("smartComments", "bool", "The AI writes the comments.", default=False, via=_AI_HOOKS),
+        Field("smartComments", "bool", "The AI writes the comments: a model seeing the post decides whether to "
+              "comment it, then another writes the comment, and may still refuse. In a profile's posts, a post "
+              "of sexual content gets no like and the profile is left.", default=False, via=_AI_HOOKS),
         Field("profileAnalysis", "bool", "The AI judges each profile before the interaction.", default=False,
               via=_AI_HOOKS),
         Field("postAnalysis", "bool", "The AI reads each post before the like.", default=False, via=_AI_HOOKS),

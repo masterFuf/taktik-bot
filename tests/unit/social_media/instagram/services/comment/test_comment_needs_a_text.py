@@ -129,35 +129,41 @@ def test_the_feed_comment_uses_the_operator_texts_and_a_given_text():
 
 # ─────────────────────────────────────────────────────────────── the AI comment hook
 
-def test_a_failed_ai_generation_falls_back_on_the_custom_comments(monkeypatch):
-    """With smart comments on, a failed generation hands over to the wrapped action with the
-    operator's custom comments, and every other argument goes through (the wrapper once took six
-    named arguments and raised TypeError on anything else)."""
+def test_a_failed_ai_comment_is_never_replaced_by_the_custom_comments(monkeypatch):
+    """With smart comments on, a comment the AI could not write is no comment: the operator's custom
+    comments never stand in for the AI's. A given text still goes through to the wrapped action,
+    with every other argument (the wrapper once took six named arguments and raised TypeError on
+    anything else)."""
+    import taktik.core.social_media.instagram.workflows.common.ai_hooks as ai_hooks
+    from unit.ai_comment_models import two_locks
+
     original_calls = []
 
     def _original(self_comment, **kwargs):
         original_calls.append(kwargs)
-        return {'commented': False, 'skipped': True}
+        return {'commented': True}
 
     monkeypatch.setattr(CommentAction, 'comment_on_post', _original)
-
-    class _AI:
-        def generate_smart_comment(self, **_kwargs):
-            return {'success': False, 'error': 'provider down'}
-
-        def analyze_post(self, **_kwargs):
-            return {'success': False}
+    monkeypatch.setattr(ai_hooks.IPCEmitter, 'emit_action', staticmethod(lambda *a, **k: None))
+    ai, models = two_locks()
 
     class _Device:
         def screenshot(self):
             raise RuntimeError('no screen in a unit test')
 
-    install_instagram_ai_hooks(ai=_AI(), ai_config={'smartComments': True}, device=_Device(),
+    install_instagram_ai_hooks(ai=ai, ai_config={'smartComments': True}, device=_Device(),
                                language='fr', log=lambda *_a: None)
 
-    CommentAction.comment_on_post(types.SimpleNamespace(), custom_comments=['Superbe'], username='bob',
-                                  ai_metadata=None)
+    result = CommentAction.comment_on_post(types.SimpleNamespace(), custom_comments=['Superbe'], username='bob',
+                                           ai_metadata=None)
 
-    assert original_calls and original_calls[-1]['custom_comments'] == ['Superbe']
+    assert result['skipped'] is True
+    assert original_calls == [] and models.calls == []
+
+    CommentAction.comment_on_post(types.SimpleNamespace(), comment_text='Texte de l IA', username='bob',
+                                  ai_metadata=None, record_as='bob')
+
+    assert original_calls[-1]['comment_text'] == 'Texte de l IA'
+    assert original_calls[-1]['record_as'] == 'bob'
     assert 'ai_metadata' in original_calls[-1]
     assert 'template_category' not in original_calls[-1]

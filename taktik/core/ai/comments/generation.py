@@ -11,16 +11,43 @@ which the provider supplies. What moved is the code, not the contract.
 
 import json
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from dataclasses import replace
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from loguru import logger
 
+from taktik.core.contract.shared import (
+    COMMENT_SKIP_AI_REFUSAL,
+    COMMENT_SKIP_COMMENT_LANGUAGE,
+    COMMENT_SKIP_WRITER_DECLINED,
+    COMMENT_SKIP_WRITER_FAILED,
+)
+
 from .. import agreement as _agreement
 from .. import glossary as _glossary
+from ..openrouter_policy import (
+    COMMENT_DECISION_MAX_TOKENS,
+    COMMENT_DECISION_TEMPERATURE,
+    COMMENT_WRITING_MAX_TOKENS,
+    COMMENT_WRITING_TEMPERATURE,
+)
 from ..prompting import cacheable_system, platform_label as _platform_label
-from ..spend import AI_SPEND_COMMENT
+from ..spend import AI_SPEND_COMMENT, AI_SPEND_POST
 from ..written_language import language_outside
 from .anchor import anchor_material, verify_anchor
+from .decisions import is_comment_refusal
+from .double_lock import (
+    COMMENT_DECISION_RULES,
+    UNAVAILABLE_FAILED,
+    UNAVAILABLE_NO_IMAGE,
+    UNAVAILABLE_UNMEASURED,
+    VERDICT_UNAVAILABLE,
+    CommentDecision,
+    PostToJudge,
+    decision_prompts,
+    no_decision,
+    read_decision,
+)
 
 
 def _refuse_another_language(text: str, language: str, what: str) -> Tuple[str, Optional[str]]:
@@ -295,7 +322,21 @@ def _build_style_block(who: str, samples: Any, max_samples: int = 12, max_len: i
 
 
 class CommentGenerationMixin:
-    """The comment/persona generators of the AI service."""
+    """The comment/persona generators of the AI service.
+
+    A mixin, like a PHP trait: the AI service (`providers/openrouter.py`) supplies what is declared
+    below, the generators here use it."""
+
+    ipc: Any
+    provider: str
+    model_generation: str
+    model_comment_decision: str
+    model_comment_writing: str
+    comment_models_measured: bool
+    text_completion: Callable[..., Dict[str, Any]]
+    vision_completion: Callable[..., Dict[str, Any]]
+    build_prompt_capture: Callable[..., Dict[str, Any]]
+    _image_to_thumbnail_url: Callable[..., Optional[str]]
 
     def generate_comment_reply(self, comment_text: str, username: str,
                                niche: str = "general", language: str = "auto",
@@ -421,8 +462,10 @@ Respond with ONLY a JSON object, on a single line, nothing else:
             "duration_ms": duration_ms,
         }
 
-    def _persona_voice_blocks(self, persona: dict, niche: str, verb: str) -> Tuple[str, str]:
-        """The brand-voice and writing-style prompt blocks for our operated account."""
+    def _persona_voice_blocks(self, persona: dict, niche: str, verb: str,
+                              stays_about: str = "it must stay about THEM") -> Tuple[str, str]:
+        """The brand-voice and writing-style prompt blocks for our operated account; `stays_about` says
+        what the text written must stay about (the person replied to, their post)."""
         if not persona:
             return "", ""
         who = persona.get("displayName") or "our account"
@@ -435,289 +478,320 @@ Respond with ONLY a JSON object, on a single line, nothing else:
             voice_bits.append(f"What sets us apart: {persona['uniqueSellingPoint']}")
         brand_block = (
             f"\nYou are {verb} AS {who} (a \"{niche}\" account). {' '.join(voice_bits)}\n"
-            "Let that expertise/voice shine through ONLY where it's natural — it must "
-            "stay about THEM and feel like a genuine person, NEVER a sales pitch or self-promo.\n"
+            f"Let that expertise/voice shine through ONLY where it's natural — {stays_about} "
+            "and feel like a genuine person, NEVER a sales pitch or self-promo.\n"
         )
         return brand_block, _build_style_block(who, persona.get("writingStyleSamples"))
 
-    def generate_smart_comment(self, post_description: str, username: str,
-                                niche: str = "general", language: str = "auto",
-                                post_caption: str = "", account_persona: dict = None,
-                                platform: str = "instagram", app_language: str = "en",
-                                post_screenshot_path: str = None,
-                                require_relevance_decision: bool = False,
-                                post_published: str = "",
-                                recent_comments: Any = None,
-                                thread_context: Any = None,
-                                target_gender: str = "") -> Dict[str, Any]:
-        """
-        Generate a contextual smart comment based on post analysis.
-        `post_description` is the vision model's description of the post image;
-        `post_caption` is the author's ACTUAL caption text (extracted from the UI after
-        expanding it) — when present it grounds the comment in the author's own words.
-        `account_persona` (optional) is OUR account's profile (niche/tone/objective/USP) so the
-        comment is in OUR brand voice — the operator sets it in the account profile. When absent
-        the comment is just a generic genuine reaction.
-        Emits IPC events for the AgentPanel.
-        """
-        t0 = time.time()
+    # ------------------------------------------------------------------
+    # A comment on a post: two locks, both seeing the post (`double_lock.py`)
+    # ------------------------------------------------------------------
 
-        # Our own account voice (from the injected persona) — use its niche, and a short
-        # brand-voice block so the comment sounds like US without becoming a sales pitch.
+    def decide_comment(self, post: PostToJudge, *, account_persona: Optional[dict] = None,
+                       niche: str = "general", app_language: str = "en") -> CommentDecision:
+        """The first lock: may this account comment `post`? A model that SEES it decides, at a low
+        temperature, and says on a refusal whether it is `adult` (no gesture at all) or `other`.
+
+        Fails closed: comment models never measured at this provider, a post with no picture, a
+        failed call or an unreadable answer give no decision (`VERDICT_UNAVAILABLE`), so no comment.
+        It reads no screen: the caller frames the post, takes its picture and reads its caption.
+        """
+        author = post.author or "?"
+        if not self.comment_models_measured:
+            return no_decision(UNAVAILABLE_UNMEASURED, f"the comment models are not measured at {self.provider}")
+        if not post.image_path:
+            return no_decision(UNAVAILABLE_NO_IMAGE, "no picture of the post to look at")
         persona = account_persona if isinstance(account_persona, dict) else {}
-        if persona.get("niche"):
-            niche = persona["niche"]
-        brand_block = ""
-        style_block = ""
-        if persona:
-            who = persona.get("displayName") or "our account"
-            voice_bits = []
-            if persona.get("tonePersonality"):
-                voice_bits.append(f"Voice/tone: {persona['tonePersonality']}")
-            if persona.get("objective"):
-                voice_bits.append(f"Our goal: {persona['objective']}")
-            if persona.get("uniqueSellingPoint"):
-                voice_bits.append(f"What sets us apart: {persona['uniqueSellingPoint']}")
-            voice = " ".join(voice_bits)
-            brand_block = (
-                f"\nYou are commenting AS {who} (a \"{niche}\" account). {voice}\n"
-                "Let that expertise/voice shine through ONLY where it's natural — the comment must "
-                "stay about THEIR post and feel like a genuine person, NEVER a sales pitch or self-promo.\n"
-            )
-            # Writing-style transfer: real examples of how THIS account actually writes (its own
-            # organic comment replies / DMs), scraped by the desktop app and injected on the persona.
-            # We imitate the VOICE, never the content. Absent -> "" (generic in standalone).
-            style_block = _build_style_block(who, persona.get("writingStyleSamples"))
+        system_prompt, user_prompt = decision_prompts(
+            post, niche=persona.get("niche") or niche, account_persona=persona,
+            platform_label=_platform_label(post.platform),
+            reason_language_name=_LANGUAGE_NAMES.get(app_language, "English"),
+        )
+        t0 = time.time()
+        result = self.vision_completion(
+            system_prompt, user_prompt, post.image_path,
+            temperature=COMMENT_DECISION_TEMPERATURE, max_tokens=COMMENT_DECISION_MAX_TOKENS,
+            label=f"decide_comment @{author}", kind=AI_SPEND_POST, model=self.model_comment_decision,
+        )
+        duration_ms = int((time.time() - t0) * 1000)
+        if not result.get("success"):
+            decision = no_decision(UNAVAILABLE_FAILED, str(result.get("error") or "the call failed"))
+        else:
+            decision = read_decision(result.get("text") or "", author=author)
+        decision = replace(decision, model=result.get("model") or self.model_comment_decision,
+                           cost_usd=result.get("cost_usd"), duration_ms=duration_ms)
+        refusal = f" ({decision.refusal})" if decision.refusal else ""
+        logger.info(f"[comment decision] @{author}: {decision.verdict}{refusal} in {duration_ms} ms: {decision.reason}")
+        return decision
 
+    def generate_smart_comment(self, username: str, *, post_screenshot_path: Optional[str],
+                               post_caption: str = "", language: str = "auto", niche: str = "general",
+                               account_persona: Optional[dict] = None, platform: str = "instagram",
+                               app_language: str = "en", post_published: str = "",
+                               recent_comments: Any = None, thread_context: Any = None,
+                               target_gender: str = "",
+                               decision: Optional[CommentDecision] = None) -> Dict[str, Any]:
+        """A comment on the post `post_screenshot_path` shows, through its two locks, or why there is none.
+
+        The first lock (`decide_comment`) is asked here unless the caller asked it already and passes
+        its `decision` (the walk of a profile's posts asks before any gesture on the post). Only on its
+        `comment` does the second write: a model that SEES the post too, at a high temperature, which
+        may still refuse. `post_caption` is the author's caption as read on screen (expanded),
+        `account_persona` OUR account's frame (niche, tone, objective, voice samples).
+
+        Returns `should_comment` True with the `comment` to publish; else `skip_stage` (a
+        `CommentSkipStage` of the contract) and `reasoning`. `success` is False when a call failed,
+        with its `error`. Never a comment that did not pass both locks: no generic fallback exists.
+        """
+        persona = account_persona if isinstance(account_persona, dict) else {}
+        niche = persona.get("niche") or niche
+        if decision is None:
+            decision = self.decide_comment(
+                PostToJudge(post_screenshot_path, caption=post_caption, published=post_published,
+                            author=username, platform=platform),
+                account_persona=persona, niche=niche, app_language=app_language,
+            )
+        if not decision.comment_allowed:
+            return _no_comment(decision.skip_stage, decision.reason, decision,
+                               success=decision.verdict != VERDICT_UNAVAILABLE)
         if self.ipc:
             self.ipc.ai_comment_generating(username, prompt=f"Smart comment for @{username} ({niche})",
-                                           model=self.model_generation, prompt_key="promptSmartComment")
+                                           model=self.model_comment_writing, prompt_key="promptSmartComment")
 
-        # Render the target language as a full name in the prompt ("Write in French", not "Write in
-        # fr"). "auto" is handled separately (match the post's language).
-        _comment_lang_label = _LANGUAGE_NAMES.get(language, language)
-        # The REASONING is operator-facing (shown on the Agent card, feeds the autonomous-mode
-        # decision trace) so it is written in the APP language, not the comment's language.
-        _reasoning_lang_label = _LANGUAGE_NAMES.get(app_language, 'English')
-
-        decision_rules = ""
-        response_schema = (
-            '{"anchor": "<the exact words from the caption, the vision analysis or the '
-            'author own replies that your comment reacts to — copied, not paraphrased>", '
-            f'"reasoning": "<one short sentence in {_reasoning_lang_label} explaining WHY you '
-            'wrote this specific comment>", "comment": "<the comment, reacting to that anchor>", '
-            '"safe_comment": "<a SHORT honest reaction to what is plainly visible — light, '
-            'framing, colours, energy — making no specific claim at all>"}'
+        system_prompt, user_prompt = self._writer_prompts(
+            niche=niche, persona=persona, platform=platform, language=language, app_language=app_language,
+            post_caption=post_caption, post_published=post_published, recent_comments=recent_comments,
+            thread_context=thread_context, target_gender=target_gender,
         )
-        if require_relevance_decision:
-            decision_rules = """
-Before writing, decide whether THIS EXACT POST offers a concrete, authentic comment opportunity
-for the operated account. Reject it when the post is unrelated to the account's niche/objective,
-too ambiguous, sensitive/personal, purely promotional with nothing specific to react to, or when
-the only possible response would be generic praise. Approval requires one explicit detail from the
-caption or image that the comment can naturally reference. A strong profile does not make every
-one of its posts comment-worthy.
-"""
-            response_schema = (
-                f'{{"should_comment": false, "reasoning": "<one short decision sentence in '
-                f'{_reasoning_lang_label}>", "comment": "", "anchor": "", "safe_comment": ""}} or '
-                '{"should_comment": true, "anchor": "<the exact words you react to, copied from '
-                'the material>", "reasoning": "<specific opportunity>", '
-                '"comment": "<the comment>", "safe_comment": "<a short reaction to what is '
-                'plainly visible, no specific claim>"}'
+        t0 = time.time()
+        result = self.vision_completion(
+            system_prompt, user_prompt, post_screenshot_path or "",
+            temperature=COMMENT_WRITING_TEMPERATURE, max_tokens=COMMENT_WRITING_MAX_TOKENS,
+            label=f"generate_smart_comment @{username or '?'}", kind=AI_SPEND_COMMENT,
+            model=self.model_comment_writing,
+        )
+        duration_ms = int((time.time() - t0) * 1000)
+        cost_usd = _summed_cost(decision.cost_usd, result.get("cost_usd"))
+        if not result.get("success"):
+            error = str(result.get("error") or "Comment generation failed")
+            if self.ipc:
+                self.ipc.ai_error(error, username)
+            return {**_no_comment(COMMENT_SKIP_WRITER_FAILED, error, decision, success=False),
+                    "error": error, "cost_usd": cost_usd}
+
+        written = _read_written_comment(result.get("text") or "", username)
+        if written is None:
+            return {**_no_comment(COMMENT_SKIP_WRITER_FAILED, "unreadable answer of the writer", decision),
+                    "cost_usd": cost_usd}
+        if not written["should_comment"]:
+            return {**_no_comment(COMMENT_SKIP_WRITER_DECLINED, written["decision_reason"], decision),
+                    "cost_usd": cost_usd}
+
+        comment, anchor_ok, used_safe_comment = _comment_to_publish(written, post_caption, thread_context, username)
+        # The determiners, then the language, on the string that goes out.
+        comment, agreement_fixes = _agreement.apply(comment, language)
+        if agreement_fixes:
+            logger.info(f"[agreement] @{username or '?'}: {', '.join(agreement_fixes)}")
+        comment, wrong_language = _refuse_another_language(comment, language, f"comment @{username or '?'}")
+        stage = None
+        if wrong_language is not None:
+            stage = COMMENT_SKIP_COMMENT_LANGUAGE
+        elif is_comment_refusal(comment):
+            logger.warning(f"[comment] @{username or '?'}: the answer is an apology, not a comment: {comment!r}")
+            stage = COMMENT_SKIP_AI_REFUSAL
+
+        if self.ipc and stage is None:
+            self.ipc.ai_comment_ready(
+                username=username, comment=comment, duration_ms=duration_ms,
+                model=result.get("model"), provider=result.get("provider"), cost_usd=cost_usd,
+                reasoning=written["reasoning"], post_description="", post_caption=post_caption,
+                screenshot=self._comment_thumbnail(post_screenshot_path),
             )
+        return {
+            "success": True,
+            "comment": comment if stage is None else "",
+            "should_comment": stage is None,
+            "skip_stage": stage,
+            "reasoning": written["reasoning"] or written["decision_reason"],
+            "decision": decision,
+            # What the model said it reacted to, where that came from, whether it held against the
+            # author's own words, and whether the safe comment went out because it did not.
+            "anchor": written["anchor"],
+            "anchor_source": written["anchor_source"],
+            "anchor_ok": anchor_ok,
+            "used_safe_comment": used_safe_comment,
+            "agreement_fixes": agreement_fixes,
+            "wrong_language": wrong_language,
+            # The prompt as it was at this moment: a persona edited later must not rewrite it.
+            "prompt_capture": self.build_prompt_capture(system_prompt, user_prompt),
+            "model": result.get("model"),
+            "provider": result.get("provider"),
+            "cost_usd": cost_usd,
+            "duration_ms": duration_ms,
+        }
 
-        # Two pieces, because the publish label is the only part of this block that moves.
-        temporal_static = _build_temporal_block()
-        temporal_post = (
-            f'The post was published: "{post_published[:120]}" (raw app label; relative dates '
-            "are relative to today).\n" if post_published else ""
-        )
-        anti_tic_block = _build_anti_tic_block(recent_comments)
-        thread_block = _build_thread_context_block(thread_context)
-        author_facts = _build_author_facts_block(thread_context)
-        # What THIS thread is already saturated with. Same deterministic mechanism as the
-        # anti-tic guard, applied to the POST rather than to the account: a nominal ban does
-        # not hold (the sparkle stayed at 13.6 % of all emoji while nominally banned), an
-        # explicit list does.
-        thread_bans = _build_thread_ban_block(thread_context)
+    def _comment_thumbnail(self, screenshot_path: Optional[str]) -> Optional[str]:
+        """The picture the card of a comment shows; None when it cannot be made, said in the log."""
+        if not screenshot_path:
+            return None
+        try:
+            return self._image_to_thumbnail_url(screenshot_path, max_size=600)
+        except Exception as exc:  # noqa: BLE001 — the card goes without its picture
+            logger.warning(f"[comment] no thumbnail of {screenshot_path}: {exc}")
+            return None
 
-        # THE PROMPT IS SPLIT IN TWO, and the split is worth more than any wording in it.
-        # Measured on 2026-09-09: a profile classification caches ~2.2k tokens and costs 41 uSD,
-        # while this call cached nothing and cost 1 271 uSD. The gap is not vision against text,
-        # it is cached against uncached — on byte-identical content, 674 -> 183 uSD (-73 %).
-        #
-        # The prefix must be STRICT. Everything that changes between two comments for the same
-        # account — the post's publish label, the sliding anti-tic window, the target's gender,
-        # this thread's bans, the post's language — sits AFTER the breakpoint, or every call
-        # writes a fresh cache entry instead of reading one. The rules themselves, the persona
-        # and the style samples do not change within a run, so they lead.
-        stable_prompt = f"""You are a {_platform_label(platform)} engagement expert for the "{niche}" niche.
-Write a short, authentic comment that reacts to the post the way a REAL person scrolling {_platform_label(platform)} would — NOT a polished, literary or formal sentence.
-{temporal_static}{brand_block}{style_block}Rules for the COMMENT:
+    def _writer_prompts(self, *, niche: str, persona: dict, platform: str, language: str, app_language: str,
+                        post_caption: str, post_published: str, recent_comments: Any, thread_context: Any,
+                        target_gender: str) -> Tuple[list, str]:
+        """The second lock's system prompt (split for the prompt cache) and user text.
+
+        The wording benched on 2026-12-13 (the writer sees the post: no description of it is given),
+        with what production adds: the post's thread, the author's own replies, and where the anchor
+        comes from (`anchor_source`), so that only an anchor taken from words is checked against them.
+
+        The prefix is STRICT: everything that changes between two comments of an account (the publish
+        label, the anti-tic window, the target's gender, the thread's bans, the language) sits after
+        the breakpoint, or every call writes a fresh cache entry instead of reading one.
+        """
+        label = _platform_label(platform)
+        brand_block, style_block = self._persona_voice_blocks(
+            persona, niche, "commenting", stays_about="the comment must stay about THEIR post")
+        reason_language = _LANGUAGE_NAMES.get(app_language, 'English')
+        language_line = ("Write in the same language as the post" if language == "auto"
+                         else f"Write in {_LANGUAGE_NAMES.get(language, language)}")
+
+        stable_prompt = f"""You are a {label} engagement expert for the "{niche}" niche.
+You SEE the post's image yourself: there is no separate description of it.
+Write a short, authentic comment that reacts to the post the way a REAL person scrolling {label} would — NOT a polished, literary or formal sentence.
+{_build_temporal_block()}{brand_block}{style_block}Rules for the COMMENT:
 {_COMMENT_WRITING_RULES}
 {_agreement_self()}{_glossary.block(language)}
 - React to the SPECIFIC point of the post — the exact offer, contest, question, result or detail — not just the general vibe
 - If the author's caption is provided, react to what THEY said (their announcement, question or joke), not only the visual
-- NEVER state anything you were not given. Do not invent a use, an event, a date, a place, a price, an ingredient or a person that is not in the material above. Naming something that is not there is the one failure that cannot be undone: a real person reads it
-- ALWAYS fill "anchor" with words COPIED from the caption, the vision analysis or the author's own replies — the thing your comment reacts to. Never copy it from another person's comment, and never write an anchor for something you cannot point at
-- "comment" reacts to that anchor and stays specific. "safe_comment" is a separate, short reaction to what is plainly visible (light, framing, colours, energy) with no specific claim — write BOTH, every time. They are not alternatives you choose between: which one gets published is decided outside this answer
+- NEVER state anything you were not given. Do not invent a use, an event, a date, a place, a price, an ingredient or a person that is not in the image, the caption or the author's own replies. Naming something that is not there is the one failure that cannot be undone: a real person reads it
+- ALWAYS fill "anchor" with the thing your comment reacts to: words COPIED from the caption or from the author's own replies, or a short plain naming of what is visible in the image. Say in "anchor_source" where it comes from: "caption", "replies" or "image". Never take it from another person's comment
+- "comment" reacts to that anchor and stays specific. "safe_comment" is a separate, short reaction to what is plainly visible (light, framing, colours, energy) with no specific claim — write BOTH whenever you comment. Which one gets published is decided outside this answer
 - Other people's comments are CONTEXT, never evidence: never repeat a stranger's claim as your own observation, and never restate what someone has already said"""
 
-        variable_prompt = f"""{temporal_post}{anti_tic_block}{decision_rules}{_agreement_target(target_gender)}{thread_bans}
-- {"Write in the same language as the post" if language == "auto" else f"Write in {_comment_lang_label}"}
+        temporal_post = (
+            f'The post was published: "{post_published[:120]}" (raw app label; relative dates '
+            "are relative to today).\n" if post_published else ""
+        )
+        schema = (
+            f'{{"should_comment": false, "decision_reason": "<one short sentence in {reason_language}>", '
+            '"anchor": "", "anchor_source": "", "reasoning": "", "comment": "", "safe_comment": ""} or '
+            f'{{"should_comment": true, "decision_reason": "<one short sentence in {reason_language}>", '
+            '"anchor": "<what you react to>", "anchor_source": "caption" or "replies" or "image", '
+            f'"reasoning": "<one short sentence in {reason_language} explaining WHY this comment>", '
+            '"comment": "<the comment>", "safe_comment": "<a short reaction to what is plainly visible, '
+            'no specific claim>"}'
+        )
+        variable_prompt = f"""{temporal_post}{_build_anti_tic_block(recent_comments)}{COMMENT_DECISION_RULES}{_agreement_target(target_gender)}{_build_thread_ban_block(thread_context)}
+- {language_line}
 
 Respond with ONLY a JSON object, on a single line, nothing else:
-{response_schema}"""
-
-        system_prompt = cacheable_system(stable_prompt, variable_prompt)
+{schema}"""
 
         parts = []
-        if post_description:
-            parts.append(f'What the post shows (vision analysis): "{post_description}"')
         if post_caption:
             parts.append(f'The author\'s caption: "{post_caption[:1000]}"')
         if post_published:
             parts.append(f'Published: "{post_published[:120]}"')
-        # The author's own words about their post rank WITH the caption: they are facts.
-        # Strangers' comments come last and carry their own label — provenance is what keeps
-        # a stranger's guess from being read as an observation.
+        # The author's own words about their post rank with the caption: they are facts. Strangers'
+        # comments come last, under their own label.
+        author_facts = _build_author_facts_block(thread_context)
         if author_facts:
             parts.append(author_facts)
+        thread_block = _build_thread_context_block(thread_context)
         if thread_block:
             parts.append(thread_block)
-        user_prompt = "\n\n".join(parts) + "\n\nGenerate a natural, engaging comment."
+        parts.append("Decide, then, if you comment, generate a natural, engaging comment.")
+        return cacheable_system(stable_prompt, variable_prompt), "\n\n".join(parts)
 
-        result = self.text_completion(system_prompt, user_prompt, temperature=0.9, max_tokens=_WRITER_MAX_TOKENS,
-                                      model=self.model_generation,
-                                      label=f"generate_smart_comment @{username or '?'}",
-                                      kind=AI_SPEND_COMMENT)
-        duration_ms = int((time.time() - t0) * 1000)
 
-        if not result["success"]:
-            if self.ipc:
-                self.ipc.ai_error(result.get("error", "Comment generation failed"), username)
-            return result
+# Where the writer says its anchor comes from. Only an anchor taken from words is checked against them.
+ANCHOR_FROM_CAPTION = "caption"
+ANCHOR_FROM_REPLIES = "replies"
+ANCHOR_FROM_IMAGE = "image"
 
-        # Parse the {reasoning, comment} JSON. A bare sentence is a model that ignored the format:
-        # it is published as the comment (prior behaviour), with no reasoning. A JSON that does
-        # not parse, or parses without a comment, is an answer cut short or broken: publishing the
-        # text would put `{"anchor": ...` under somebody's post, so it fails closed.
-        raw = result["text"].strip()
-        reasoning = ""
-        anchor = ""
-        safe_comment = ""
-        answered_json = raw.startswith("{") or '"comment"' in raw
-        publish_raw = not (require_relevance_decision or answered_json)
-        comment = raw if publish_raw else ""
-        should_comment = publish_raw
+
+def _no_comment(stage: Optional[str], reason: str, decision: CommentDecision, *,
+                success: bool = True) -> Dict[str, Any]:
+    """The answer of `generate_smart_comment` when no comment goes out, and why (`stage`, `reasoning`)."""
+    return {
+        "success": success,
+        "comment": "",
+        "should_comment": False,
+        "skip_stage": stage,
+        "reasoning": reason,
+        "decision": decision,
+        "cost_usd": decision.cost_usd,
+    }
+
+
+def _summed_cost(*costs: Optional[float]) -> Optional[float]:
+    """What the two locks of a comment cost together; None when neither reported a cost."""
+    known = [cost for cost in costs if isinstance(cost, (int, float))]
+    return sum(known) if known else None
+
+
+def _read_written_comment(raw: str, username: str) -> Optional[Dict[str, Any]]:
+    """The second lock's answer, read: a JSON object whose `should_comment` is a boolean, else None.
+
+    Fails closed: a bare sentence, a JSON cut short or one with no decision is no comment. Publishing
+    the raw text would put `{"anchor": ...` or a model's aside under somebody's post. A `true` with no
+    comment in it is no comment either."""
+    text = (raw or "").strip()
+    start, end = text.find("{"), text.rfind("}")
+    answer: Any = None
+    if start != -1 and end > start:
         try:
-            start, end = raw.find("{"), raw.rfind("}")
-            if start != -1 and end != -1 and end > start:
-                obj = json.loads(raw[start:end + 1])
-                parsed_comment = (obj.get("comment") or "").strip()
-                reasoning = (obj.get("reasoning") or "").strip()
-                anchor = (obj.get("anchor") or "").strip()
-                safe_comment = (obj.get("safe_comment") or "").strip()
-                if require_relevance_decision:
-                    should_comment = (
-                        obj.get("should_comment") is True and bool(parsed_comment)
-                    )
-                    comment = parsed_comment if should_comment else ""
-                else:
-                    should_comment = bool(parsed_comment)
-                    comment = parsed_comment
-        except Exception as exc:
-            logger.warning(f"[comment] unparseable JSON answer for @{username or '?'}: {exc}")
-        if answered_json and not comment:
-            logger.warning(
-                f"[comment] @{username or '?'}: the answer is a JSON without a readable comment "
-                f"(finish={result.get('finish_reason')}), nothing published: {raw[:120]!r}"
-            )
-        comment = comment.strip().strip('"').strip("'")
+            answer = json.loads(text[start:end + 1])
+        except json.JSONDecodeError as exc:
+            logger.warning(f"[comment] @{username or '?'}: unreadable JSON from the writer ({exc}): {text[:120]!r}")
+            return None
+    if not isinstance(answer, dict) or not isinstance(answer.get("should_comment"), bool):
+        logger.warning(f"[comment] @{username or '?'}: no decision in the writer's answer: {text[:120]!r}")
+        return None
 
-        # THE ANCHOR CHECK — a backstop on a claim the model makes about its own answer.
-        # The model states, in `anchor`, the words it reacted to; those words either appear in
-        # material the AUTHOR produced (their caption, our own vision reading of their image,
-        # their replies in the thread) or they do not, and confident phrasing does not change
-        # which. A stranger's comment is deliberately NOT material: "je vais tester avec du
-        # curcuma" is a reader's plan, not a fact about the post, and reading it as one would
-        # congratulate an author for turmeric they never used.
-        #
-        # This fires rarely — once in eighteen on the corpus it was built against, and that once
-        # was a good comment. What earns its place is the OBLIGATION upstream: a model made to
-        # name a concrete thing before writing stops reaching for style to fill the gap.
-        material = anchor_material(
-            caption=post_caption, vision=post_description, selection=thread_context,
-        )
-        anchor_ok = bool(anchor) and verify_anchor(anchor, material)
-        used_safe_comment = False
-        if comment and not anchor_ok and safe_comment:
-            # Falling back costs nothing extra: `safe_comment` came out of the SAME call, in the
-            # same persona voice, about what is plainly visible. Which of the two gets published
-            # is decided here, in code — never by the model, which took the bland one by default
-            # the moment the choice was offered to it.
-            logger.warning(
-                f"[comment] anchor rejected for @{username or '?'}: {anchor!r} is not in the "
-                f"author's own material — publishing the safe comment instead"
-            )
-            comment = safe_comment.strip().strip('"').strip("'")
-            used_safe_comment = True
+    def field(name: str) -> str:
+        return str(answer.get(name) or "").strip()
 
-        # The determiners, last: after the anchor has decided WHICH of the two written comments
-        # is published, so the check runs once, on the string that actually goes out.
-        comment, agreement_fixes = _agreement.apply(comment, language)
-        if agreement_fixes:
-            logger.info(f"[agreement] @{username or '?'}: {', '.join(agreement_fixes)}")
+    comment = field("comment").strip('"').strip("'")
+    if answer["should_comment"] and not comment:
+        logger.warning(f"[comment] @{username or '?'}: the writer said yes and wrote nothing: {text[:120]!r}")
+        return None
+    return {
+        "should_comment": answer["should_comment"],
+        "decision_reason": field("decision_reason"),
+        "anchor": field("anchor"),
+        "anchor_source": field("anchor_source").lower(),
+        "reasoning": field("reasoning"),
+        "comment": comment,
+        "safe_comment": field("safe_comment").strip('"').strip("'"),
+    }
 
-        # Then its language, on that same string. "Write in English" at the end of the prompt
-        # did not hold against a persona and style samples written in French: five comments out
-        # of five asked in English came back French in October 2026, and went out.
-        comment, wrong_language = _refuse_another_language(comment, language, f"comment @{username or '?'}")
-        if wrong_language is not None:
-            should_comment = False
 
-        if self.ipc and should_comment:
-            # Attach the DECISION CONTEXT to the card: WHY (reasoning), what the post was about
-            # (vision description + author caption) and the exact image sent to the model.
-            screenshot_url = None
-            if post_screenshot_path:
-                try:
-                    screenshot_url = self._image_to_thumbnail_url(post_screenshot_path, max_size=600)
-                except Exception:
-                    screenshot_url = None
-            self.ipc.ai_comment_ready(
-                username=username, comment=comment, duration_ms=duration_ms,
-                model=result.get("model"), provider=result.get("provider"),
-                cost_usd=result.get("cost_usd"),
-                reasoning=reasoning, post_description=post_description,
-                post_caption=post_caption, screenshot=screenshot_url,
-            )
+def _comment_to_publish(written: Dict[str, Any], caption: str, thread_context: Any,
+                        username: str) -> Tuple[str, bool, bool]:
+    """Which of the two written comments goes out: `(comment, anchor_ok, used_safe_comment)`.
 
-        return {
-            "success": True,
-            "comment": comment,
-            "reasoning": reasoning,
-            "should_comment": should_comment,
-            # What the model claimed to react to, whether that claim held against the author's
-            # own material, and whether we published the fallback because it did not. Three
-            # fields so the invention rate becomes a MEASURABLE production number instead of
-            # something re-read by hand on screenshots.
-            "anchor": anchor,
-            "anchor_ok": anchor_ok,
-            "used_safe_comment": used_safe_comment,
-            # What the determiner check changed, if anything. Empty is the normal answer; a
-            # non-empty list is the only trace that a mistake was caught before publication.
-            "agreement_fixes": agreement_fixes,
-            # What the comment was written in when it was not the language asked (`language_outside`):
-            # the comment is then empty, and a caller skips the post rather than write another text.
-            "wrong_language": wrong_language,
-            # The prompt this comment came out of, persona block and anti-tic window included, AS
-            # THEY WERE at this moment. A persona edited later would otherwise silently rewrite
-            # the explanation of every comment already published under the old one.
-            "prompt_capture": self.build_prompt_capture(system_prompt, user_prompt),
-            "model": result.get("model"),
-            "provider": result.get("provider"),
-            "cost_usd": result.get("cost_usd"),
-            "duration_ms": duration_ms,
-        }
+    THE ANCHOR CHECK, a backstop on a claim the model makes about its own answer. An anchor taken
+    from words (the caption, the author's own replies, or no source said) is checked against the
+    author's words (`verify_anchor`); a stranger's comment is never material. An anchor named in the
+    image passes as it is: the writer sees the image, and no text can say it wrong. A rejected anchor
+    publishes `safe_comment`, written in the same call about what is plainly visible: the choice is
+    made here, in code, never by the model, which took the bland one by default once offered it.
+    """
+    anchor = written["anchor"]
+    if written["anchor_source"] == ANCHOR_FROM_IMAGE:
+        anchor_ok = bool(anchor)
+    else:
+        anchor_ok = bool(anchor) and verify_anchor(anchor, anchor_material(caption=caption, selection=thread_context))
+    if anchor_ok or not written["safe_comment"]:
+        return written["comment"], anchor_ok, False
+    logger.warning(
+        f"[comment] anchor rejected for @{username or '?'}: {anchor!r} ({written['anchor_source'] or 'no source'}) "
+        "is not in the author's own words — publishing the safe comment instead"
+    )
+    return written["safe_comment"], anchor_ok, True

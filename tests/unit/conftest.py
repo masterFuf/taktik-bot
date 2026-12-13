@@ -306,6 +306,8 @@ _AI_HOOKED_ATTRIBUTES = (
      "InteractionEngineMixin", "_perform_interactions_on_profile"),
     ("taktik.core.social_media.instagram.services.like.orchestration",
      "LikeOrchestration", "like_current_post"),
+    ("taktik.core.social_media.instagram.services.like.orchestration",
+     "LikeOrchestration", "judge_post_before_comment"),
 )
 
 
