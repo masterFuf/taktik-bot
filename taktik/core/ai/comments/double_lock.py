@@ -15,17 +15,27 @@ of a profile's posts gives such a post no like either and leaves the profile.
 This module holds what the decision is made of, with no provider and no platform: the post judged
 (`PostToJudge`), the answer (`CommentDecision`), the rules of its answer and its reading. The call
 itself is `CommentGenerationMixin.decide_comment`: it asks the writer's own prompt, with these rules
-and this answer in place of the comment, and sends it with the post's image.
+and this answer in place of the comment, and sends it with the post's image. Why there is no decision
+(`UNAVAILABLE_*`), how the answer is read and what "adult" covers are the words every model that sees
+shares (`ai/seeing.py`), the look at several items included (`ai/look.py`).
 """
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import Optional
 
 from loguru import logger
 
+from taktik.core.ai.seeing import (
+    ADULT,
+    ADULT_CONTENT,
+    NOT_ADULT_ON_ITS_OWN,
+    UNAVAILABLE_NO_IMAGE,
+    UNAVAILABLE_UNMEASURED,
+    UNAVAILABLE_UNREADABLE,
+    answer_object,
+)
 from taktik.core.contract.shared import (
     COMMENT_SKIP_DECISION_FAILED,
     COMMENT_SKIP_MISSING_CONTEXT,
@@ -40,14 +50,8 @@ VERDICT_DECLINE = "decline"          # no comment on this post, for the reason i
 VERDICT_UNAVAILABLE = "unavailable"  # no decision: no comment, the post was not judged
 
 # Why a post is declined. `adult` is reserved to sexual content; every other reason is `other`.
-REFUSAL_ADULT = "adult"
+REFUSAL_ADULT = ADULT
 REFUSAL_OTHER = "other"
-
-# Why there is no decision.
-UNAVAILABLE_FAILED = "failed"          # the call failed, timed out, or came back empty
-UNAVAILABLE_UNREADABLE = "unreadable"  # an answer with no decision that can be read in it
-UNAVAILABLE_NO_IMAGE = "no_image"      # nothing to show the model: it decides seeing the post or not at all
-UNAVAILABLE_UNMEASURED = "unmeasured"  # the provider's models were never measured on this task
 
 
 def post_needs_decision(*, comment_planned: bool) -> bool:
@@ -137,13 +141,13 @@ this niche would naturally and safely react to this post in public. When in doub
 """
 
 # What only the first lock says on a refusal: its kind, since `adult` stops the like as well.
-REFUSAL_RULES = """
+REFUSAL_RULES = f"""
 When should_comment is false, say in "refusal" which kind of refusal it is:
-- "adult": nudity or near-nudity, a sexual object or sex toy, lingerie or boudoir shots, or a sexual innuendo,
+- "adult": {ADULT_CONTENT},
   in the image or in the caption. The account must not even like such a post.
 - "other": any other reason (death, mourning, illness, accident, tragedy, violence, politics, religion, outside
-  the niche, nothing to react to). Swimwear at the beach or the pool, sportswear, and a body in a competition
-  or a training session are "other" at most, never "adult".
+  the niche, nothing to react to). {NOT_ADULT_ON_ITS_OWN}
+  are "other" at most, never "adult".
 When should_comment is true, "refusal" is "".
 
 In "post_language", give the language the post is written in (its caption, else the words in its image), as a
@@ -169,16 +173,11 @@ def read_decision(raw: str, *, author: str = "") -> CommentDecision:
 
     A refusal of no known kind is `other`, said in the log: `adult` is never guessed. A `true` that
     names the `adult` kind is read as the refusal it names, the safer of the two."""
-    text = (raw or "").strip()
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end <= start:
-        return no_decision(UNAVAILABLE_UNREADABLE, f"no JSON in the answer: {text[:120]!r}")
-    try:
-        answer = json.loads(text[start:end + 1])
-    except json.JSONDecodeError as exc:
-        return no_decision(UNAVAILABLE_UNREADABLE, f"unreadable JSON ({exc}): {text[:120]!r}")
-    if not isinstance(answer, dict) or not isinstance(answer.get("should_comment"), bool):
-        return no_decision(UNAVAILABLE_UNREADABLE, f"no true or false should_comment: {text[:120]!r}")
+    answer, unreadable = answer_object(raw)
+    if answer is None:
+        return no_decision(UNAVAILABLE_UNREADABLE, unreadable)
+    if not isinstance(answer.get("should_comment"), bool):
+        return no_decision(UNAVAILABLE_UNREADABLE, f"no true or false should_comment: {(raw or '').strip()[:120]!r}")
 
     reason = str(answer.get("decision_reason") or "").strip()
     language = str(answer.get("post_language") or "").strip().lower() or None
@@ -199,10 +198,6 @@ __all__ = [
     "REFUSAL_ADULT",
     "REFUSAL_RULES",
     "REFUSAL_OTHER",
-    "UNAVAILABLE_FAILED",
-    "UNAVAILABLE_NO_IMAGE",
-    "UNAVAILABLE_UNMEASURED",
-    "UNAVAILABLE_UNREADABLE",
     "VERDICT_COMMENT",
     "VERDICT_DECLINE",
     "VERDICT_UNAVAILABLE",

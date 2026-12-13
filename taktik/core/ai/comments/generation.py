@@ -31,17 +31,15 @@ from ..openrouter_policy import (
     COMMENT_WRITING_MAX_TOKENS,
     COMMENT_WRITING_TEMPERATURE,
 )
-from ..prompting import cacheable_system, platform_label as _platform_label
+from ..prompting import LANGUAGE_NAMES, cacheable_system, platform_label as _platform_label
 from ..spend import AI_SPEND_COMMENT, AI_SPEND_POST
 from ..written_language import language_outside
 from .anchor import anchor_material, verify_anchor
 from .decisions import COMMENT_MAX_LENGTH, is_comment_refusal
+from ..seeing import UNAVAILABLE_FAILED, UNAVAILABLE_NO_IMAGE, UNAVAILABLE_UNMEASURED
 from .double_lock import (
     COMMENT_DECISION_RULES,
     REFUSAL_RULES,
-    UNAVAILABLE_FAILED,
-    UNAVAILABLE_NO_IMAGE,
-    UNAVAILABLE_UNMEASURED,
     VERDICT_UNAVAILABLE,
     CommentDecision,
     PostToJudge,
@@ -67,11 +65,6 @@ def _refuse_another_language(text: str, language: str, what: str) -> Tuple[str, 
     logger.warning(f"[comment] {what}: written in {written}, {language} was asked, not published: {text!r}")
     return "", written
 
-
-_LANGUAGE_NAMES = {
-    'fr': 'French', 'en': 'English', 'es': 'Spanish', 'pt': 'Portuguese',
-    'it': 'Italian', 'de': 'German', 'nl': 'Dutch', 'ar': 'Arabic',
-}
 
 # What a writer may answer, for both generators. The smart comment answers four JSON fields
 # (anchor, reasoning, comment, safe_comment): Sonnet 5.5 writes them in 200 to 250 tokens and was
@@ -370,8 +363,8 @@ class CommentGenerationMixin:
             self.ipc.ai_comment_generating(username, prompt=f"Reply to @{username} ({niche})",
                                            model=self.model_generation, prompt_key="promptSmartComment")
 
-        lang_label = _LANGUAGE_NAMES.get(language, language)
-        reasoning_lang = _LANGUAGE_NAMES.get(app_language, 'English')
+        lang_label = LANGUAGE_NAMES.get(language, language)
+        reasoning_lang = LANGUAGE_NAMES.get(app_language, 'English')
 
         # Split for the prompt cache, exactly as `generate_smart_comment` is — same reason, same
         # boundary. This generator carries the same persona, style samples and writing rules, so
@@ -665,9 +658,9 @@ Respond with ONLY a JSON object, on a single line, nothing else:
         label = _platform_label(platform)
         brand_block, style_block = self._persona_voice_blocks(
             persona, niche, "commenting", stays_about="the comment must stay about THEIR post")
-        reason_language = _LANGUAGE_NAMES.get(app_language, 'English')
+        reason_language = LANGUAGE_NAMES.get(app_language, 'English')
         language_line = ("Write in the same language as the post" if language == "auto"
-                         else f"Write in {_LANGUAGE_NAMES.get(language, language)}")
+                         else f"Write in {LANGUAGE_NAMES.get(language, language)}")
 
         stable_prompt = f"""You are a {label} engagement expert for the "{niche}" niche.
 You SEE the post's image yourself: there is no separate description of it.
