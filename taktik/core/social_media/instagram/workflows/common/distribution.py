@@ -106,7 +106,11 @@ def run_distributed(
 ) -> Dict[str, Any]:
     """Drive ``run_source`` over ``sources`` until the budget or the sources run out.
 
-    Returns ``{'processed': int, 'per_source': {source: int}, 'session_stop': bool}``.
+    Returns ``{'processed': int, 'per_source': {source: int}, 'session_stop': bool,
+    'budget_spent': bool}``. The last two say why the distribution stopped: a source ended the
+    session, or the whole budget was worked; neither means every source ran dry first. A caller
+    names its run's motive from them: a source that ran dry on the way only says why THAT source
+    stopped, never why a run whose budget the next sources worked did.
     """
     mode = normalize_distribution(mode)
     per_source: Dict[str, int] = {}
@@ -158,4 +162,5 @@ def run_distributed(
         "processed": sum(per_source.values()),
         "per_source": per_source,
         "session_stop": session_stop,
+        "budget_spent": remaining <= 0,
     }
