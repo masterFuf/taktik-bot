@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Dict, Optional
 
 from bridges.common.bridge_base import _ipc
 
@@ -13,7 +13,7 @@ def send_instagram_action(action: str, username: str, details: dict = None):
 
 
 def send_instagram_profile_visit(username: str, followers: int = None, is_private: bool = False,
-                                 source: Optional[dict] = None):
+                                 source: Optional[Dict[str, str]] = None):
     """Send profile visit event to desktop app, with the source it came from when the run has one."""
     _ipc.profile_visit(username, followers, is_private, source=source)
 
