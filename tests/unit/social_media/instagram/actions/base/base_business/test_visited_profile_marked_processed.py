@@ -104,3 +104,43 @@ def test_post_entry_failure_is_retryable_and_not_marked_processed(captured_marks
     assert result.was_error is True
     assert result.error_message == 'Interaction failed at post_entry'
     assert captured_marks == []
+
+
+class _FilingProbe(_Probe):
+    """Keeps the filtered rows and the `filter` lines instead of writing them."""
+
+    def __init__(self, interaction):
+        super().__init__(interacted=interaction.get('actually_interacted', False), interaction=interaction)
+        self.filed = []
+
+    def _record_filtered_in_db(self, username, reason, *a, **k):
+        self.filed.append((username, reason))
+
+
+def test_a_profile_left_for_sexual_content_with_nothing_done_is_filtered(captured_marks, monkeypatch):
+    said = []
+    monkeypatch.setattr(profile_processing.IPCEmitter, 'emit_action',
+                        staticmethod(lambda action, username, details=None: said.append((action, details))))
+    probe = _FilingProbe({'actually_interacted': False, 'left_profile': 'adult_content'})
+
+    result = probe._process_profile_on_screen(
+        'left_one', {}, source_type='FOLLOWER', source_name='@target', account_id=6563, session_id=1
+    )
+
+    assert result.status == ProfileProcessingResult.FILTERED_CRITERIA
+    assert result.filter_reasons == ['adult_content']
+    assert probe.filed == [('left_one', 'adult_content')], "the next pass says it is already filtered"
+    assert said[-1][0] == 'filter' and said[-1][1]['reasons'] == ['adult_content']
+    assert captured_marks == []
+
+
+def test_a_profile_left_after_the_start_phase_keeps_what_was_done_and_is_filtered(captured_marks):
+    probe = _FilingProbe({'actually_interacted': True, 'left_profile': 'adult_content'})
+
+    result = probe._process_profile_on_screen(
+        'left_two', {}, source_type='FOLLOWER', source_name='@target', account_id=6563, session_id=1
+    )
+
+    assert result.status == ProfileProcessingResult.SUCCESS
+    assert probe.filed == [('left_two', 'adult_content')]
+    assert captured_marks == ['left_two']

@@ -118,7 +118,9 @@ class InteractionEngineMixin:
             profile_data: Already-extracted profile data (for follow_button_state check, IPC events)
             
         Returns:
-            Dict with keys: likes, follows, comments, stories, stories_liked, actually_interacted
+            Dict with keys: likes, follows, comments, stories, stories_liked, actually_interacted;
+            and left_profile, the filter reason of a profile the walk of its posts left before any
+            gesture on a post (`PROFILE_LEFT_ADULT_CONTENT`), when it did.
         """
         result = {
             'likes': 0, 'follows': 0, 'comments': 0,
@@ -373,6 +375,10 @@ class InteractionEngineMixin:
                     if likes_result.get('technical_failure'):
                         result['technical_failure'] = True
                         result['failure_stage'] = likes_result.get('failure_stage')
+                    # The walk left the profile before any gesture on a post (sexual content, said by
+                    # the AI): no story nor follow of the end phase on it either.
+                    if likes_result.get('left_profile'):
+                        result['left_profile'] = likes_result['left_profile']
 
                     # The min-likes threshold ONLY gates whether the like counts as an
                     # interaction (e.g. a profile with too few posts in a like workflow).
@@ -425,7 +431,9 @@ class InteractionEngineMixin:
             # === PHASE END — header-dependent actions, after a state-aware return to the top ===
             # Back-navigation often restores a usable header/action-bar immediately. Only gesture
             # when the exact deferred affordance is still absent, and stop as soon as it appears.
-            if story_phase == 'end' or follow_phase == 'end':
+            # A profile the walk left (`left_profile`, said by the walk) gets none: what the start phase
+            # did stays done.
+            if (story_phase == 'end' or follow_phase == 'end') and not result.get('left_profile'):
                 if should_like or should_comment:
                     self._ensure_profile_header_actions_visible(
                         needs_story=story_phase == 'end',

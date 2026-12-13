@@ -350,3 +350,38 @@ def test_configured_decision_mode_without_response_is_also_fail_closed():
     assert clicks.follow_calls == 0
     assert result['actually_interacted'] is False
     assert any(message.startswith('Plan final @missing_response:') for message in eng.logger.infos)
+
+
+def test_a_profile_the_walk_left_gets_no_end_phase(monkeypatch):
+    """The walk of the posts left the profile on a post of sexual content (`left_profile`): no story nor
+    follow of the end phase on it. What a start phase did stays done."""
+    import taktik.core.social_media.instagram.actions.base.base_business.interaction_engine as engine_module
+
+    like_biz = _LikeBusiness(posts_liked=0)
+    like_biz._result['left_profile'] = 'adult_content'
+    clicks = _ClickActions(follow_ok=True)
+    eng = _Engine(like_biz, clicks, story_result={'stories_viewed': 2, 'stories_liked': 0})
+    monkeypatch.setattr(engine_module.random, 'random', lambda: 0.99)  # both phases drawn at the end
+
+    res = eng._perform_interactions_on_profile(
+        'gina', _cfg(follow_probability=1.0, story_probability=1.0), profile_data=None
+    )
+
+    assert res['left_profile'] == 'adult_content'
+    assert clicks.follow_calls == 0 and res['stories'] == 0
+    assert eng.scroll_actions.to_top_calls == 0, "no return to the header for an end phase"
+
+
+def test_the_end_phase_runs_when_the_walk_did_not_leave(monkeypatch):
+    import taktik.core.social_media.instagram.actions.base.base_business.interaction_engine as engine_module
+
+    clicks = _ClickActions(follow_ok=True)
+    eng = _Engine(_LikeBusiness(posts_liked=1), clicks, story_result={'stories_viewed': 2, 'stories_liked': 0})
+    monkeypatch.setattr(engine_module.random, 'random', lambda: 0.99)
+
+    res = eng._perform_interactions_on_profile(
+        'hugo', _cfg(follow_probability=1.0, story_probability=1.0), profile_data=None
+    )
+
+    assert 'left_profile' not in res
+    assert clicks.follow_calls == 1 and res['stories'] == 2
