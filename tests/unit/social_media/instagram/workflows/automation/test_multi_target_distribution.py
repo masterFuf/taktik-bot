@@ -5,7 +5,7 @@ followers, the run must move to target 2 — the list ending says something abou
 nothing about the session. Only a session-wide motive (the duration, a global cap, a lost
 navigation) may cancel what the remaining targets were allotted.
 
-Reproduced from a real run, 2026-08-21, `emergingartistsswitzerland` + `ernsttheproducer`:
+Reproduced from a real run, 2026-08-21, on two source accounts:
 two targets, the first ended on `end_of_list_repeated` after 25 minutes, the second was never
 opened, and the session was filed COMPLETED with half its budget unspent.
 """
