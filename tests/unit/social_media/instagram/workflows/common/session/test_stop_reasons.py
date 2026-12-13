@@ -183,6 +183,28 @@ def test_only_a_failed_run_is_flagged_as_failed():
     assert sr.manual_stop().family == sr.FAMILY_MANUAL
 
 
+# -- Scope: the source or the session ------------------------------------------
+
+def test_a_motive_of_one_source_ends_only_that_source():
+    for reason in (sr.end_of_list(1, 2), sr.end_of_list_repeated(), sr.end_of_list_suggestions(),
+                   sr.no_new_profiles(1), sr.known_streak(1, 2), sr.scroll_streak(1, 2),
+                   sr.scroll_budget(1, 2)):
+        assert sr.ends_the_session(reason) is False, reason.code
+
+
+def test_an_empty_motive_ends_nothing():
+    # A target that reached its quota returns no motive: ending the session on it would cancel
+    # the budget the next targets were allotted.
+    assert sr.ends_the_session('') is False
+    assert sr.ends_the_session(None) is False
+
+
+def test_a_session_motive_or_an_unknown_one_ends_the_session():
+    assert sr.ends_the_session(sr.duration_cap(60)) is True
+    assert sr.ends_the_session(sr.navigation_lost()) is True
+    assert sr.ends_the_session('a motive nobody declared') is True
+
+
 def test_event_fields_stay_additive():
     # `reason` must keep carrying the legacy sentence: a desktop build predating the catalogue
     # reads that field and nothing else.

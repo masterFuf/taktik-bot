@@ -77,8 +77,10 @@ _SOURCE_SCOPED_CODES = frozenset({
 def ends_the_session(reason: Any) -> bool:
     """Does this motive stop the whole run, or only the source it came from?
 
-    Unknown and empty motives end the session: a driver that cannot place a motive must not
-    keep spending budget on a run it no longer understands.
+    An empty motive ends nothing: a source stops without one when it worked the quota it was
+    given, or when a post link was worked with nothing to report, and the driver hands the budget
+    left to the next source. An unknown motive ends the session: a driver that cannot place a
+    motive must not keep spending budget on a run it no longer understands.
     """
     if not reason:
         return False
