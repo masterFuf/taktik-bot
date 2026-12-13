@@ -39,9 +39,6 @@ from taktik.core.social_media.instagram.actions.base.base_business.term_exclusio
 )
 from taktik.core.social_media.instagram.actions.base.ipc.emitter import IPCEmitter
 from taktik.core.social_media.instagram.services.comment.prepared import PreparedComment
-from taktik.core.social_media.instagram.ui.selectors.surfaces.post import (
-    POST_DETAIL_SELECTORS,
-)
 
 LogCallback = Callable[[str, str], None]
 DecisionProvider = Callable[[Mapping[str, Any]], dict[str, Any]]
@@ -102,12 +99,11 @@ def _load_cached_qualification(username: str) -> "dict | None":
 def _crop_from_context(img: Any, post_context: "dict | None") -> Any:
     """Crop the screenshot to the framed post using the ALREADY-PARSED window bounds.
 
-    Same edges as `crop_screenshot_to_post` (header top → button row bottom + margin), but
-    from the single dump `framed_post_context` already paid for — no extra selector round
-    trips, and the crop is guaranteed to describe the same post as the caption that came out
-    of that dump. Returns None when the window is not fully anchored (no header or no button
-    row): the caller must then treat the screenshot as UNFRAMED and keep it away from the
-    vision model.
+    Header top to button row bottom plus a margin, from the single dump `framed_post_context`
+    already paid for: no extra selector round trips, and the crop is guaranteed to describe the
+    same post as the caption that came out of that dump. Returns None when the window is not
+    fully anchored (no header or no button row): the caller must then treat the screenshot as
+    UNFRAMED and keep it away from the vision model.
     """
     if not post_context:
         return None
@@ -124,47 +120,6 @@ def _crop_from_context(img: Any, post_context: "dict | None") -> Any:
     except Exception:
         return None
     return None
-
-
-def crop_screenshot_to_post(img: Any, device: Any) -> Any:
-    """Crop a full-screen screenshot to the currently visible post area."""
-    try:
-        width, height = img.size
-        crop_top = None
-        crop_bottom = None
-
-        for selector in POST_DETAIL_SELECTORS.ai_crop_header_selectors:
-            try:
-                element = device.xpath(selector)
-                if element.exists:
-                    bounds = element.info.get("bounds", {})
-                    if bounds and bounds.get("top", 0) >= 0:
-                        crop_top = max(0, bounds.get("top", 0) - 8)
-                        break
-            except Exception:
-                continue
-
-        for selector in POST_DETAIL_SELECTORS.ai_crop_button_row_selectors:
-            try:
-                element = device.xpath(selector)
-                if element.exists:
-                    bounds = element.info.get("bounds", {})
-                    if bounds and bounds.get("bottom", 0) > 0:
-                        crop_bottom = min(height, bounds.get("bottom", height) + int(height * 0.03))
-                        break
-            except Exception:
-                continue
-
-        if crop_top is not None and crop_bottom is not None:
-            if crop_bottom > crop_top + 50:
-                return img.crop((0, crop_top, width, crop_bottom))
-        elif crop_bottom is not None:
-            crop_top = max(0, crop_bottom - int(height * 0.70))
-            return img.crop((0, crop_top, width, crop_bottom))
-    except Exception:
-        pass
-
-    return img
 
 
 def _comment_skip(username: str, reason: str, stage: str) -> None:
@@ -913,36 +868,6 @@ def install_instagram_ai_hooks(
         except Exception as exc:
             log("warning", f"Failed to install Profile Analysis hook: {exc}")
 
-    if ai_config.get("postAnalysis", False) and not ai_config.get("smartComments", False):
-        try:
-            from taktik.core.social_media.instagram.services.like.orchestration import (
-                LikeOrchestration,
-            )
-
-            original_like_current = LikeOrchestration.like_current_post
-
-            def ai_like_current_post(self_like, *args, **kwargs):
-                # Every argument goes through: `record_as` (the post author the hashtag posts
-                # pass and the ledger need) was dropped here, and each like raised TypeError.
-                try:
-                    tmp_dir = os.path.join(tempfile.gettempdir(), "taktik_ai")
-                    os.makedirs(tmp_dir, exist_ok=True)
-                    screenshot_path = os.path.join(tmp_dir, f"post_like_{id(self_like)}.png")
-                    img = crop_screenshot_to_post(device.screenshot(), device)
-                    img.save(screenshot_path, format="PNG")
-                    ai.analyze_post(
-                        screenshot_path=screenshot_path,
-                        response_language=language,
-                    )
-                except Exception as exc:
-                    log("warning", f"AI post analysis before like error: {exc}")
-                return original_like_current(self_like, *args, **kwargs)
-
-            LikeOrchestration.like_current_post = ai_like_current_post
-            log("info", "AI Post Analysis hook installed")
-        except Exception as exc:
-            log("warning", f"Failed to install Post Analysis hook: {exc}")
-
     _gating_on = (
         (ai_config.get('relevanceGating') or {}).get('enabled')
         if isinstance(ai_config.get('relevanceGating'), dict) else False
@@ -950,13 +875,10 @@ def install_instagram_ai_hooks(
     _modes = (
         f"smartComments={ai_config.get('smartComments')}, "
         f"profileAnalysis={ai_config.get('profileAnalysis')}, "
-        f"postAnalysis={ai_config.get('postAnalysis')}, "
         f"decisionMode={decision_mode}, "
         f"relevanceGating={_gating_on}"
     )
     log("info", f"AI hooks installed: {_modes}")
     # Mirror to the RUN LOG (stderr/loguru): `log` only reaches Electron over IPC, so a
-    # finished run gave no way to know WHICH AI modes were active. Without it, a legitimate
-    # `ai_posts_analyzed=0` (postAnalysis AND decision mode both off) is indistinguishable
-    # from a broken counter.
+    # finished run gave no way to know WHICH AI modes were active.
     logger.info(f"[AI-Config] {_modes}")

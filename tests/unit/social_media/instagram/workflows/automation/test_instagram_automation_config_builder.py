@@ -146,6 +146,7 @@ def test_builds_session_config_event_with_optional_ai_payload():
             "ai": {
                 "smartComments": True,
                 "profileAnalysis": False,
+                # A plan saved before the post analysis left: the echo says nothing of it.
                 "postAnalysis": True,
             },
         },
@@ -183,7 +184,6 @@ def test_builds_session_config_event_with_optional_ai_payload():
             "enabled": True,
             "smartComments": True,
             "profileAnalysis": False,
-            "postAnalysis": True,
         },
     }
 

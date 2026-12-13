@@ -81,7 +81,7 @@
   "taktik/core/social_media/instagram/workflows/automation/unfollow/mixins/decision.py": 1,
   "taktik/core/social_media/instagram/workflows/automation/unfollow/mixins/sync_followers.py": 2,
   "taktik/core/social_media/instagram/workflows/automation/unfollow/mixins/sync_following.py": 2,
-  "taktik/core/social_media/instagram/workflows/common/ai_hooks.py": 4,
+  "taktik/core/social_media/instagram/workflows/common/ai_hooks.py": 1,
   "taktik/core/social_media/instagram/workflows/common/comments_thread.py": 1,
   "taktik/core/social_media/instagram/workflows/common/detection.py": 5,
   "taktik/core/social_media/instagram/workflows/common/list_sources.py": 2,
