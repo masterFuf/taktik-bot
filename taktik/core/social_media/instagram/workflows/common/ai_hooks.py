@@ -7,6 +7,7 @@ from typing import Any, Callable, Mapping
 from loguru import logger
 
 from taktik.core.database.instagram_posted_comments import InstagramPostedComments
+from taktik.core.shared.behavior.interaction_plan import proportional_like_cap
 from taktik.core.shared.telemetry.sink import emit_step
 from taktik.core.ai.comments.decisions import (
     COMMENT_LANG_ALIASES,
@@ -619,6 +620,8 @@ def install_instagram_ai_hooks(
                 daily = snapshot.get("daily") or {}
                 session_usage = snapshot.get("session") or {}
                 caps = snapshot.get("caps") or {}
+                max_likes = int(config.get("max_likes_per_profile", 0) or 0)
+                min_likes = int(config.get("min_likes_per_profile", 0) or 0)
                 facts = {
                     "username": username,
                     "engagement": {
@@ -664,8 +667,13 @@ def install_instagram_ai_hooks(
                         },
                     },
                     "limits": {
-                        "maxLikesPerProfile": int(config.get("max_likes_per_profile", 0) or 0),
-                        "minLikesPerProfile": int(config.get("min_likes_per_profile", 0) or 0),
+                        "maxLikesPerProfile": max_likes,
+                        "minLikesPerProfile": min_likes,
+                        # The engine's like ceiling for this profile's post count: the app plans
+                        # from it and never computes the curve again.
+                        "proportionalLikeCap": proportional_like_cap(
+                            _count_or_unknown(profile_data.get("posts_count")), min_likes, max_likes,
+                        ),
                         "maxCommentsPerProfile": max(0, int(
                             config.get("max_comments_per_profile", 1)
                             if config.get("max_comments_per_profile") is not None else 1

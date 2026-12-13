@@ -3,6 +3,7 @@ from taktik.core.social_media.instagram.ui.selectors.surfaces.post import (
 )
 import pytest
 
+from taktik.core.shared.behavior.interaction_plan import proportional_like_cap
 from taktik.core.shared.text import detect_text_language
 from taktik.core.social_media.instagram.workflows.common.ai_hooks import (
     crop_screenshot_to_post,
@@ -398,6 +399,8 @@ def test_decide_mode_sends_a_counter_not_read_as_unknown(monkeypatch):
     assert captured["facts"]["profile"]["followersCount"] is None
     assert captured["facts"]["profile"]["followingCount"] == 900
     assert captured["facts"]["profile"]["postsCount"] is None
+    # A posts count not read: the engine's like ceiling is the floor of the run (0 here).
+    assert captured["facts"]["limits"]["proportionalLikeCap"] == 0
 
 
 def test_decide_mode_requests_front_plan_for_cached_profile(monkeypatch):
@@ -453,6 +456,8 @@ def test_decide_mode_requests_front_plan_for_cached_profile(monkeypatch):
     assert captured["facts"]["limits"]["maxCommentsPerProfile"] == 0
     assert captured["facts"]["limits"]["maxStoriesPerProfile"] == 0
     assert captured["facts"]["limits"]["maxStoryLikesPerProfile"] == 0
+    # The like ceiling of a 42-post profile, as the engine computes it (one formula, the engine's).
+    assert captured["facts"]["limits"]["proportionalLikeCap"] == proportional_like_cap(42, 0, 3) == 3
     assert captured["profile_data"]["ai_agent_decision"]["mode"] == "decide"
 
 

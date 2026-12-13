@@ -485,6 +485,8 @@ DECISION_LIMITS = Shape(
     fields=tuple(Field(key, "int", doc) for key, doc in (
         ("maxLikesPerProfile", "Most likes."),
         ("minLikesPerProfile", "Fewest likes."),
+        ("proportionalLikeCap", "Most likes for this profile's post count (`proportional_like_cap`), between the "
+                                "fewest and the most; the fewest when the posts count was not read."),
         ("maxCommentsPerProfile", "Most comments."),
         ("maxStoriesPerProfile", "Most stories watched."),
         ("maxStoryLikesPerProfile", "Most stories liked."),
