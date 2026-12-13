@@ -153,7 +153,6 @@ def generate_tiktok_comment(
     account_persona: Optional[dict] = None,
     app_language: str = "en",
     account_id: Optional[int] = None,
-    decision_mode: bool = False,
     log: LogCallback = lambda level, msg: None,
 ) -> Optional[dict]:
     """A comment for the video ON SCREEN with what produced it, or None to publish nothing.
@@ -164,11 +163,13 @@ def generate_tiktok_comment(
     COMMENT's, decided below; passing the app language there would file every comment under the
     operator's reading preference.
 
-    None means "say nothing", and every path that returns it is a deliberate silence: no caption
-    and no capture (nothing to react to), a language we do not claim to speak, a model that
-    answered with an apology instead of a comment. A caller must never turn None into a fallback
-    text — a generic line under a stranger's video is the most recognisable bot signature there
-    is, which is exactly what having no default list protects against.
+    None means "say nothing", and every path that returns it is a deliberate silence: no capture
+    to show the models, a language we do not claim to speak, either of the two locks of a comment
+    (`ai/comments/double_lock.py`) refusing or failing, a model that answered with an apology. A
+    caller must never turn None into a fallback text — a generic line under a stranger's video is
+    the most recognisable bot signature there is, which is exactly what having no default list
+    protects against. A video of sexual content is only left without comment here: the video
+    feed does not leave it yet.
 
     The three decisions around the generation — which language, is this a refusal, what has this
     account said lately — are the SHARED ones (`ai/comments/decisions.py`), not TikTok
@@ -177,7 +178,6 @@ def generate_tiktok_comment(
     a real incident to find.
     """
     from taktik.core.ai.comments.decisions import (
-        is_comment_refusal,
         resolve_base_language,
         resolve_comment_language,
     )
@@ -191,10 +191,8 @@ def generate_tiktok_comment(
         return None
 
     caption = first_text(device, VIDEO_MEDIA_SELECTORS.video_description)
+    # Without a capture, the first lock gives no decision (`missing_context`): the models see the video or say nothing.
     screenshot_path = _screenshot_for_ai(device, f"tt_post_{username or 'video'}", log=log)
-    if not caption and not screenshot_path:
-        log("info", f"Rien a lire sur la video de @{username}: pas de commentaire")
-        return None
 
     base_language = resolve_base_language(account_persona)
     comment_language = resolve_comment_language(
@@ -210,21 +208,20 @@ def generate_tiktok_comment(
 
     try:
         recent = InstagramPostedComments.recent_texts(account_id=account_id, platform="tiktok")
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 — the anti-tic window is a bonus, never a blocker
+        log("warning", f"Commentaires recents indisponibles pour @{username}: {exc}")
         recent = []
 
     try:
         result = ai.generate_smart_comment(
-            post_description="",
-            username=username or "unknown",
-            niche=(account_persona or {}).get("niche") or "general",
-            language=comment_language,
+            username or "unknown",
+            post_screenshot_path=screenshot_path,
             post_caption=caption,
+            language=comment_language,
+            niche=(account_persona or {}).get("niche") or "general",
             account_persona=account_persona,
             platform="tiktok",
             app_language=app_language,
-            post_screenshot_path=screenshot_path,
-            require_relevance_decision=decision_mode,
             recent_comments=recent,
         )
     except Exception as exc:
@@ -238,16 +235,12 @@ def generate_tiktok_comment(
             f"{comment_language} demande",
         )
         return None
-    if decision_mode and result.get("success") and result.get("should_comment") is not True:
-        log("info", f"Pas de commentaire pour @{username}: {result.get('reasoning') or 'video non pertinente'}")
-        return None
-    if not (result.get("success") and result.get("comment")):
+    if not result.get("should_comment"):
+        log("info", f"Pas de commentaire pour @{username} ({result.get('skip_stage')}): "
+                    f"{result.get('reasoning') or result.get('error') or ''}")
         return None
 
     comment = result["comment"]
-    if is_comment_refusal(comment):
-        log("warning", f"Reponse IA inutilisable pour @{username} — aucun commentaire publie")
-        return None
     log("info", f'Commentaire IA pour @{username}: "{comment}"')
     return {
         "comment": comment,
@@ -371,7 +364,6 @@ def install_tiktok_ai_hooks(
 
             original_comment = VideoCommentMixin._try_comment_video
             persona = ai_config.get("accountProfile") if isinstance(ai_config, dict) else None
-            decision_mode = bool(ai_config.get("commentDecisionMode", False))
 
             def ai_try_comment_video(self_wf, comment_text=None, ai_metadata=None):
                 # Given a text, publish it: the operator's own words are not the AI's business.
@@ -392,7 +384,6 @@ def install_tiktok_ai_hooks(
                         account_persona=persona,
                         app_language=language,
                         account_id=getattr(self_wf, "_account_id", None),
-                        decision_mode=decision_mode,
                         log=log,
                     )
                 except Exception as exc:

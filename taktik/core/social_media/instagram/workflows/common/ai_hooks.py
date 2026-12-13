@@ -6,26 +6,38 @@ from typing import Any, Callable, Mapping
 
 from loguru import logger
 
-from taktik.core.database.instagram_post_analysis import InstagramPostAnalysis
 from taktik.core.database.instagram_posted_comments import InstagramPostedComments
 from taktik.core.shared.telemetry.sink import emit_step
 from taktik.core.ai.comments.decisions import (
     COMMENT_LANG_ALIASES,
     detect_language_code,
-    is_comment_refusal,
     resolve_base_language,
     resolve_comment_language,
+)
+from taktik.core.ai.comments.double_lock import PostToJudge
+from taktik.core.contract.shared import (
+    COMMENT_SKIP_CAPTION_LANGUAGE,
+    COMMENT_SKIP_DECISION_FAILED,
+    COMMENT_SKIP_EXCLUDED_TERMS,
+    COMMENT_SKIP_MISSING_CONTEXT,
+    COMMENT_SKIP_MODELS_UNMEASURED,
+    COMMENT_SKIP_POST_CHANGED,
+    COMMENT_SKIP_POST_LANGUAGE,
+    COMMENT_SKIP_WRITER_FAILED,
 )
 from taktik.core.shared.text import detect_text_language
 from taktik.core.social_media.instagram.ui.caption_hygiene import (
     clean_post_caption,
 )
 from taktik.core.social_media.instagram.actions.base.base_business.term_exclusion import (
+    PostVerdict,
     excluded_profile_term,
     excluded_terms_of,
     judge_post,
+    still_the_post_checked,
 )
 from taktik.core.social_media.instagram.actions.base.ipc.emitter import IPCEmitter
+from taktik.core.social_media.instagram.services.comment.prepared import PreparedComment
 from taktik.core.social_media.instagram.ui.selectors.surfaces.post import (
     POST_DETAIL_SELECTORS,
 )
@@ -154,6 +166,303 @@ def crop_screenshot_to_post(img: Any, device: Any) -> Any:
     return img
 
 
+def _comment_skip(username: str, reason: str, stage: str) -> None:
+    """Say why the AI wrote no comment on a post: the `comment_skip` action, its `stage` a
+    `CommentSkipStage` of the contract, and the step of the run's log."""
+    IPCEmitter.emit_action("comment_skip", username or "", {"reason": reason, "stage": stage})
+    emit_step("comment", action=f"skip_{stage}", target=username, reason=reason)
+
+
+def _framed_post_picture(device: Any, post_context: "dict | None", username: str, log: LogCallback) -> "str | None":
+    """A picture of the framed post only, saved for the models; None when the post is not framed.
+
+    Cropped with the bounds of the one reading of the post (`_crop_from_context`): header to button row.
+    Without them the screenshot may show two posts, and is never shown to the models as "the post".
+    """
+    try:
+        cropped = _crop_from_context(device.screenshot(), post_context)
+    except Exception as exc:  # noqa: BLE001 — no picture, no comment: said below
+        log("warning", f"Screenshot of the post failed for @{username}: {exc}")
+        return None
+    if cropped is None:
+        return None
+    folder = os.path.join(tempfile.gettempdir(), "taktik_ai")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f'post_{username or "unknown"}.png')
+    cropped.save(path, format="PNG")
+    return path
+
+
+def judge_post_for_comment(
+    host: Any,
+    username: str,
+    *,
+    ai: Any,
+    ai_config: Mapping[str, Any],
+    device: Any,
+    language: str,
+    log: LogCallback,
+) -> PreparedComment:
+    """Read the framed post and judge it for a comment by AI, before any gesture on it.
+
+    In order, each step free before the one that pays: the caption read once (expanded, the post
+    reframed), the account's excluded terms on that reading, a picture of the framed post, the
+    language of the caption, then the first lock (`AIService.decide_comment`), which sees the picture.
+    Its `post_language` vetoes a post whose caption says nothing and whose words are in a language the
+    account does not comment in. A post left without comment is said here (`comment_skip`), once.
+
+    The walk of a profile's posts calls it during the glance at a post where a comment is planned
+    (`LikeOrchestration.judge_post_before_comment`); the comment hook calls it itself on the other roads.
+    """
+    persona = ai_config.get("accountProfile") if isinstance(ai_config, dict) else None
+    read: dict[str, Any] = {}
+
+    def skipped(stage: str, reason: str, **known: Any) -> PreparedComment:
+        log("info", f"No AI comment for @{username}: {reason}")
+        _comment_skip(username, reason, stage)
+        return PreparedComment(username=username or "", skip_stage=stage, skip_reason=reason, **{**read, **known})
+
+    if not ai.comment_models_measured:
+        return skipped(COMMENT_SKIP_MODELS_UNMEASURED,
+                       f"the comment models are not measured at {ai.provider}: no comment by AI")
+
+    post_context = None
+    post_caption = ""
+    scroll = getattr(host, "scroll_actions", None)
+    try:
+        if scroll is not None:
+            post_context = scroll.read_framed_caption()
+            post_caption = (post_context or {}).get("caption_text") or scroll.current_caption_text()
+    except Exception as exc:  # noqa: BLE001 — judged as no reading below
+        log("warning", f"Caption read failed for @{username}: {exc}")
+
+    # Strip the UI chrome off the rendered caption (glued author handle, trailing 'plus'/'moins').
+    post_author = (post_context or {}).get("author") or ""
+    if post_author and username and post_author.lower() != username.lower():
+        log("info", f"@{username}: framed post is authored by @{post_author} (collab/repost or feed post)")
+    read.update(
+        caption=clean_post_caption(post_caption, author_hint=post_author or username).text,
+        published=(post_context or {}).get("header_desc") or "",
+        identity=(post_context or {}).get("header_desc") or None,
+        author=post_author or username or "",
+    )
+
+    terms = excluded_terms_of(host)
+    if terms.profile_terms or terms.post_terms:
+        read["post_checked"] = judge_post(host, post_context, terms, username)
+        if read["post_checked"].reason is not None:
+            return skipped(COMMENT_SKIP_EXCLUDED_TERMS, read["post_checked"].reason)
+
+    read["screenshot_path"] = _framed_post_picture(device, post_context, username, log)
+    if read["screenshot_path"] is None:
+        return skipped(COMMENT_SKIP_MISSING_CONTEXT, "no post framed to show the models")
+
+    # The comment's language follows the CAPTION within {the account's language, English}; the app's
+    # language is the operator's reading preference, never the audience's.
+    base_lang = _resolve_base_language(persona)
+    caption_lang = detect_text_language(read["caption"])
+    comment_lang = _resolve_comment_language(base_lang, caption_lang)
+    if comment_lang is None:
+        allowed = f"{{{base_lang}, english}}" if base_lang else "{french, english}"
+        return skipped(COMMENT_SKIP_CAPTION_LANGUAGE,
+                       f"caption language '{caption_lang}' is outside {allowed}" if caption_lang
+                       else "account language unknown and post language undetected")
+    read.update(comment_language=comment_lang, base_language=base_lang)
+
+    decision = ai.decide_comment(
+        PostToJudge(read["screenshot_path"], caption=read["caption"], published=read["published"],
+                    author=username or "", platform="instagram"),
+        account_persona=persona, niche=(persona or {}).get("niche") or "general", app_language=language,
+        language=comment_lang,
+    )
+    read["decision"] = decision
+    if not decision.comment_allowed:
+        return skipped(decision.skip_stage or COMMENT_SKIP_DECISION_FAILED, decision.reason or decision.verdict)
+
+    # The first lock's reading of the language only vetoes, and only when the caption said nothing:
+    # a French post whose image carries English design text reads as English.
+    post_lang = _detect_language_code(decision.post_language) if decision.post_language else None
+    if caption_lang is None and post_lang and post_lang not in {c for c in (base_lang, "en") if c}:
+        return skipped(COMMENT_SKIP_POST_LANGUAGE, f"post looks '{decision.post_language}' "
+                       f"(neither {base_lang or 'the account language'} nor English)")
+    return PreparedComment(username=username or "", **read)
+
+
+def _still_the_post_judged(host: Any, prepared: PreparedComment) -> bool:
+    """The post framed now is the one judged before the like (`term_exclusion.still_the_post_checked`)."""
+    reader = getattr(getattr(host, "scroll_actions", None), "framed_post_identity", None)
+    current = reader() if callable(reader) else None
+    return still_the_post_checked(host, PostVerdict(author=prepared.author, identity=prepared.identity),
+                                  current, "comment")
+
+
+def _write_and_publish_comment(
+    self_comment: Any,
+    prepared: PreparedComment,
+    *,
+    ai: Any,
+    ai_config: Mapping[str, Any],
+    language: str,
+    log: LogCallback,
+    publish: Callable[..., Any],
+) -> Any:
+    """The second lock on a post the first let through, then the comment published by `publish`
+    (the action's own `comment_on_post`), or the post left without comment and said."""
+    username = prepared.username
+    persona = ai_config.get("accountProfile") if isinstance(ai_config, dict) else None
+    try:
+        recent_comments = InstagramPostedComments.recent_texts(account_id=self_comment._get_account_id())
+    except Exception as exc:  # noqa: BLE001 — the anti-tic window is a bonus, never a blocker
+        log("warning", f"Recent comments unavailable for @{username}: {exc}")
+        recent_comments = []
+
+    # The thread, read here and nowhere else: every gate that throws a post away is behind us, and
+    # `comment_on_post` opens the same sheet a few seconds later anyway, handed back open.
+    thread_context = None
+    try:
+        thread_context = self_comment.read_thread_context(
+            post_author=prepared.author or username,
+            own_recent_texts=recent_comments,
+            comment_lang=prepared.comment_language,
+            base_lang=prepared.base_language,
+        )
+    except Exception as exc:  # noqa: BLE001 — context never blocks a comment
+        log("warning", f"Thread context unavailable for @{username}: {exc}")
+
+    # The target's grammatical gender, read through the same gate the interaction hook uses.
+    target_gender = ""
+    try:
+        target_gender = (_load_cached_qualification(username) or {}).get("gender") or ""
+    except Exception as exc:  # noqa: BLE001 — agreement is a bonus, never a blocker
+        log("warning", f"Gender unavailable for @{username}: {exc}")
+
+    result = ai.generate_smart_comment(
+        username or "unknown",
+        post_screenshot_path=prepared.screenshot_path,
+        post_caption=prepared.caption,
+        language=prepared.comment_language or "auto",
+        niche=(persona or {}).get("niche") or "general",
+        account_persona=persona,
+        app_language=language,
+        post_published=prepared.published,
+        recent_comments=recent_comments,
+        thread_context=thread_context,
+        target_gender=target_gender,
+        decision=prepared.decision,
+    )
+    if not result.get("should_comment"):
+        stage = result.get("skip_stage") or COMMENT_SKIP_WRITER_FAILED
+        reason = result.get("reasoning") or result.get("error") or stage
+        if result.get("wrong_language"):
+            reason = f"AI comment written in {result['wrong_language']}, {prepared.comment_language} was asked"
+        log("info", f"No AI comment for @{username}: {reason}")
+        _comment_skip(username, reason, stage)
+        return _skipped_comment_result(reason)
+
+    ai_comment = result["comment"]
+    decision = prepared.decision
+    log("info", f'AI comment for @{username}: "{ai_comment}"')
+    return publish(
+        comment_text=ai_comment,
+        custom_comments=None,
+        **({"post_checked": prepared.post_checked} if prepared.post_checked is not None else {}),
+        # Everything only this hook knows about how the comment was produced, so the stored record
+        # answers "which post, which models, what did it cost, why this comment" later on.
+        ai_metadata={
+            "source": "ai",
+            # Written BEFORE the comment exists, on purpose: a comment refused downstream keeps its
+            # prompt. The id travels here so the action binds the two once the comment is published.
+            "capture_id": _record_prompt_capture(
+                result.get("prompt_capture"),
+                kind="comment",
+                username=username,
+                model=result.get("model"),
+                persona=persona,
+                meta={
+                    "language": prepared.comment_language,
+                    "anti_tic_window": len(recent_comments or []),
+                    "decision_model": decision.model if decision else None,
+                    "decision_reason": decision.reason if decision else None,
+                    "anchor_source": result.get("anchor_source"),
+                },
+            ),
+            "model": result.get("model"),
+            "cost_usd": result.get("cost_usd"),
+            "reasoning": result.get("reasoning"),
+            "post_caption": prepared.caption,
+            "post_description": "",
+            # The FRAMED author when the header gave it (collab/repost posts are signed by the original).
+            "post_author": prepared.author or username,
+            "language": prepared.comment_language,
+        },
+    )
+
+
+def _install_comment_hooks(*, ai: Any, ai_config: Mapping[str, Any], device: Any, language: str,
+                           log: LogCallback) -> None:
+    """The AI writes the comments: `CommentAction.comment_on_post` goes through the two locks, and the
+    walk of a profile's posts judges a post before any gesture on it when a comment is planned there."""
+    from taktik.core.social_media.instagram.services.comment.action import CommentAction
+    from taktik.core.social_media.instagram.services.like.orchestration import LikeOrchestration
+
+    original_comment_on_post = CommentAction.comment_on_post
+
+    def judge(host: Any, username: str) -> PreparedComment:
+        # Never raises: a judgement that fails is a post without comment, said, and the walk goes on
+        # to its like as it would with no decision.
+        try:
+            return judge_post_for_comment(host, username, ai=ai, ai_config=ai_config, device=device,
+                                          language=language, log=log)
+        except Exception as exc:  # noqa: BLE001 — said, and no comment: the run goes on
+            reason = f"AI comment judgement error: {exc}"
+            log("warning", reason)
+            _comment_skip(username or "", reason, COMMENT_SKIP_DECISION_FAILED)
+            return PreparedComment(username=username or "", skip_stage=COMMENT_SKIP_DECISION_FAILED,
+                                   skip_reason=reason)
+
+    def ai_comment_on_post(self_comment, comment_text=None, custom_comments=None, config=None, username=None,
+                           prepared_comment: "PreparedComment | None" = None, **passthrough):
+        # Given a text, publish it: the operator's own words are not the AI's business. Every other
+        # argument of the action goes through (`record_as`, `post_checked`...).
+        if comment_text:
+            return original_comment_on_post(self_comment, comment_text=comment_text,
+                                            custom_comments=custom_comments, config=config,
+                                            username=username, **passthrough)
+
+        def publish(**comment: Any) -> Any:
+            rest = {k: v for k, v in passthrough.items() if k not in ("ai_metadata", "post_checked")}
+            return original_comment_on_post(self_comment, config=config, username=username, **rest, **comment)
+
+        # No comment that did not pass both locks: a failure here is said and skipped, and the run's
+        # custom comments never stand in for the AI.
+        stage_on_error = COMMENT_SKIP_POST_CHANGED
+        try:
+            prepared = prepared_comment
+            if prepared is None:
+                prepared = judge(self_comment, username or "")
+            elif prepared.skip_stage is None and not _still_the_post_judged(self_comment, prepared):
+                reason = "the post on screen is no longer the one judged"
+                _comment_skip(username or "", reason, COMMENT_SKIP_POST_CHANGED)
+                return _skipped_comment_result(reason)
+            if prepared.skip_stage is not None:
+                return _skipped_comment_result(prepared.skip_reason)
+            stage_on_error = COMMENT_SKIP_WRITER_FAILED
+            return _write_and_publish_comment(self_comment, prepared, ai=ai, ai_config=ai_config,
+                                              language=language, log=log, publish=publish)
+        except Exception as exc:  # noqa: BLE001 — said, and no comment: the run goes on
+            reason = f"AI comment hook error: {exc}"
+            log("warning", reason)
+            _comment_skip(username or "", reason, stage_on_error)
+            return _skipped_comment_result(reason)
+
+    CommentAction.comment_on_post = ai_comment_on_post
+    LikeOrchestration.judge_post_before_comment = staticmethod(judge)
+    if not ai.comment_models_measured:
+        log("warning", f"AI comments: the comment models are not measured at {ai.provider}, no comment will "
+                       "be written by AI on this run")
+    log("info", "AI Smart Comments hook installed: two locks, decided before any gesture in a profile's posts")
+
+
 def install_instagram_ai_hooks(
     *,
     ai: Any,
@@ -232,361 +541,8 @@ def install_instagram_ai_hooks(
 
     if ai_config.get("smartComments", False):
         try:
-            from taktik.core.social_media.instagram.services.comment.action import (
-                CommentAction,
-            )
-
-            original_comment_on_post = CommentAction.comment_on_post
-
-            def ai_comment_on_post(
-                self_comment,
-                comment_text=None,
-                custom_comments=None,
-                config=None,
-                username=None,
-                **passthrough,
-            ):
-                # Every other argument of the action goes through: a wrapper that takes only
-                # its own raises TypeError on the others, as the like wrapper did on `record_as`.
-                if comment_text:
-                    return original_comment_on_post(
-                        self_comment,
-                        comment_text=comment_text,
-                        custom_comments=custom_comments,
-                        config=config,
-                        username=username,
-                        **passthrough,
-                    )
-
-                def skip_comment(reason: str, stage: str) -> dict[str, Any]:
-                    """Close the live AI attempt and keep CommentAction's dict contract."""
-                    IPCEmitter.emit_action("comment_skip", username or "", {
-                        "reason": reason,
-                        "stage": stage,
-                    })
-                    emit_step(
-                        "comment",
-                        action=f"skip_{stage}",
-                        target=username,
-                        reason=reason,
-                    )
-                    return _skipped_comment_result(reason)
-
-                try:
-                    tmp_dir = os.path.join(tempfile.gettempdir(), "taktik_ai")
-                    os.makedirs(tmp_dir, exist_ok=True)
-                    screenshot_path = os.path.join(tmp_dir, f'post_{username or "unknown"}.png')
-
-                    # The author's ACTUAL caption: expand it ('… plus' / '… more') like a human
-                    # reading the post, then read it — and only THEN screenshot, so the image
-                    # and the text describe the same framed moment. The screenshot crop stops
-                    # at the button row, so this TEXT channel is the only way the model sees
-                    # what the author wrote (announcement, question, wordplay).
-                    post_caption = ""
-                    post_context = None
-                    scroll = getattr(self_comment, "scroll_actions", None)
-                    try:
-                        if scroll is not None:
-                            # The one reading of a caption before acting on its post: expanded,
-                            # the post reframed so the comment button click that follows targets
-                            # THIS post's row, then ONE dump of the framed post's window (author,
-                            # publish date, the caption scoped to this post, the crop bounds).
-                            post_context = scroll.read_framed_caption()
-                            post_caption = (
-                                (post_context or {}).get("caption_text")
-                                or scroll.current_caption_text()
-                            )
-                    except Exception as exc:
-                        log("warning", f"Caption read failed for @{username}: {exc}")
-
-                    # Strip the UI chrome off the rendered caption (glued author handle,
-                    # trailing 'plus'/'moins' expander words) before anything reasons on it.
-                    post_author = (post_context or {}).get("author") or ""
-                    post_published = (post_context or {}).get("header_desc") or ""
-                    cleaned = clean_post_caption(post_caption, author_hint=post_author or username)
-                    if post_author and username and post_author.lower() != (username or "").lower():
-                        log("info", f"@{username}: framed post is authored by @{post_author} "
-                                    f"(collab/repost or feed post)")
-                    post_caption = cleaned.text
-
-                    # The account's excluded terms, judged on this reading before anything is paid:
-                    # the comment sheet the thread read opens below would cover the post for another.
-                    exclusion_terms = excluded_terms_of(self_comment)
-                    post_checked = None
-                    if exclusion_terms.profile_terms or exclusion_terms.post_terms:
-                        post_checked = judge_post(self_comment, post_context, exclusion_terms, username)
-                        if post_checked.reason is not None:
-                            return skip_comment(post_checked.reason, "excluded_terms")
-
-                    img = device.screenshot()
-                    cropped = _crop_from_context(img, post_context)
-                    framing_verified = cropped is not None
-                    if cropped is None:
-                        # Legacy per-selector crop: still useful for the record/screenshot,
-                        # but WITHOUT verified framing the screenshot may show two posts —
-                        # never send it to the vision model as "the post".
-                        cropped = crop_screenshot_to_post(img, device)
-                    cropped.save(screenshot_path, format="PNG")
-
-                    post_desc = ""
-                    post_language = None
-                    # A comment is ALWAYS grounded on a vision analysis of the framed post
-                    # when the framing is verified (header + button row anchored the crop).
-                    # Commenting blind was the norm before: 556/556 stored AI comments were
-                    # written from the caption alone — including 46 written from a caption
-                    # that carried nothing at all. The postAnalysis toggle still governs the
-                    # broader analyze-on-like hook; a comment costs one vision call (~$0.0005)
-                    # and is rare enough that seeing the post is never optional.
-                    if framing_verified or decision_mode:
-                        # Reuse a vision analysis already paid for on THIS post — by any account.
-                        # What a post shows is a FACT, independent of who is looking at it, so a
-                        # post crossed by several accounts of the fleet is analysed once instead
-                        # of once per account. Only the facts are reused; the per-account verdict
-                        # is still decided below. Mirrors _load_cached_qualification for profiles.
-                        # Keyed on the FRAMED author, not the target: a collab/repost carries
-                        # the ORIGINAL author's caption, and keying it under whoever we happened
-                        # to be visiting both stores a wrong author and misses the reuse when the
-                        # same post is crossed from another profile (seen in the 2026-08-21 run:
-                        # a demo_rock_o post filed under @demo.band.et.festival).
-                        cache_author = post_author or username
-                        cached_post = InstagramPostAnalysis.load(cache_author, post_caption)
-                        if cached_post:
-                            post_desc = cached_post.get("description") or ""
-                            post_language = cached_post.get("post_language")
-                            InstagramPostAnalysis.mark_reused(cache_author, post_caption)
-                            log(
-                                "info",
-                                f"@{username}: analyse du post déjà en base — réutilisée "
-                                f"(pas de nouvel appel vision)",
-                            )
-                        else:
-                            # Feed the author's caption too: it's the reliable language signal (the post
-                            # screenshot often carries stylised/English design text while the post is FR).
-                            analysis = ai.analyze_post(
-                                screenshot_path=screenshot_path,
-                                username=username,
-                                response_language=language,
-                                post_caption=post_caption,
-                            )
-                            if analysis.get("success"):
-                                post_desc = analysis["description"]
-                                post_language = analysis.get("post_language")
-                                InstagramPostAnalysis.store(
-                                    post_author=cache_author,
-                                    post_caption=post_caption,
-                                    description=post_desc,
-                                    post_language=post_language,
-                                    ai_model=analysis.get("model"),
-                                    ai_cost_usd=analysis.get("cost_usd"),
-                                )
-                            else:
-                                log(
-                                    "warning",
-                                    f"Post analysis failed for @{username}: {analysis.get('error')}",
-                                )
-
-                    # Substance gate: with no vision description, the caption alone must carry
-                    # enough real prose to ground a comment. A dot-run caption (emoji eaten by
-                    # the XML dump) or a bare place name is NOT matter — writing from it is how
-                    # 8.3% of the stored comments INVENTED a subject to praise.
-                    if not post_desc and not cleaned.has_substance:
-                        reason = (
-                            "caption mangled by the dump and post not analyzable"
-                            if cleaned.mangled else "no vision description and no usable caption"
-                        )
-                        log("info", f"No post context for @{username} ({reason}), skipping comment (AI mode)")
-                        return skip_comment(reason, "missing_context")
-
-                    # The comment's BASE language is the ACCOUNT's own language: its explicit
-                    # preferred_language, or — since that field is empty on almost every account —
-                    # the language its persona is WRITTEN IN. Never the app UI language: that is the
-                    # operator's reading preference, and using it made a French account comment in
-                    # English on French posts while skipping the French posts it should have taken.
-                    account_persona = ai_config.get("accountProfile") if isinstance(ai_config, dict) else None
-                    base_lang = _resolve_base_language(account_persona)
-
-                    # Which language to comment IN is decided from the author's CAPTION (ground truth),
-                    # NEVER from the vision model's post_language guess — that guess is unreliable (a
-                    # French post whose image carries stylised English design text reads as "english"),
-                    # and letting it win over the account language is exactly what made a French account
-                    # comment in English. So: caption confidently in one of the six languages the
-                    # detector reads (fr, en, es, de, it, pt) → follow it; caption absent/too
-                    # short/ambiguous → DEFAULT to the account language (never the vision guess).
-                    # English is allowed as the universal 2nd language; a third language → skip.
-                    caption_lang = detect_text_language(post_caption)
-                    vision_lang = _detect_language_code(str(post_language).strip().lower()) if post_language else None
-                    if caption_lang and vision_lang and vision_lang != caption_lang:
-                        log("info", f"@{username}: comment language from caption = '{caption_lang}' "
-                                    f"(vision guessed '{post_language}', ignored)")
-                    # Safety veto (vision used ONLY to skip, never to force English): if the caption
-                    # gave no verdict but the vision model flags a language that is neither the account's
-                    # nor English (a Dutch or Japanese post, or a caption too short to say), skip instead
-                    # of default-commenting in the account language on a clearly-foreign post.
-                    allowed_langs = {c for c in (base_lang, "en") if c}
-                    if caption_lang is None and vision_lang and vision_lang not in allowed_langs:
-                        reason = (
-                            f"post looks '{vision_lang}' "
-                            f"(neither {base_lang or 'the account language'} nor English)"
-                        )
-                        log("info", f"Skipping comment for @{username}: {reason}")
-                        return skip_comment(reason, "vision_language")
-
-                    comment_lang = _resolve_comment_language(base_lang, caption_lang)
-                    if comment_lang is None:
-                        allowed = f"{{{base_lang}, english}}" if base_lang else "{french, english}"
-                        reason = (
-                            f"caption language '{caption_lang}' is outside {allowed}"
-                            if caption_lang
-                            else "account language unknown and post language undetected"
-                        )
-                        log(
-                            "info",
-                            f"Skipping comment for @{username}: {reason}",
-                        )
-                        return skip_comment(reason, "caption_language")
-                    # Anti-tic guard input: what THIS account just published (best effort).
-                    try:
-                        recent_comments = InstagramPostedComments.recent_texts(
-                            account_id=self_comment._get_account_id(),
-                        )
-                    except Exception:
-                        recent_comments = []
-
-                    # The thread, read HERE and nowhere else. Every pre-generation skip gate is
-                    # behind us, so we never pay the sheet on a post already thrown away; the
-                    # screenshot has been frozen on disk since well before, so nothing that
-                    # happens on screen now can reach the vision pass; and `post_author` is
-                    # known, which is what tells the author's own replies from a stranger's.
-                    #
-                    # It does not add a navigation: `comment_on_post` opens the same sheet a few
-                    # seconds later anyway, and hands it back open — its own branch then skips
-                    # the click. One sheet transition per post instead of two.
-                    thread_context = None
-                    try:
-                        thread_context = self_comment.read_thread_context(
-                            post_author=post_author or username,
-                            own_recent_texts=recent_comments,
-                            comment_lang=comment_lang,
-                            base_lang=base_lang,
-                        )
-                    except Exception as exc:  # noqa: BLE001 — context never blocks a comment
-                        log("warning", f"Thread context unavailable for @{username}: {exc}")
-
-                    # The target's grammatical gender. Already classified and stored for 84 %
-                    # of profiles, and until now never handed to the writer — so every gendered
-                    # form addressed to a French account was a coin flip. Read through the SAME
-                    # gate the interaction hook uses, never an inline query.
-                    target_gender = ""
-                    try:
-                        cached = _load_cached_qualification(username or "")
-                        target_gender = (cached or {}).get("gender") or ""
-                    except Exception as exc:  # noqa: BLE001 — agreement is a bonus, never a blocker
-                        log("warning", f"Gender unavailable for @{username}: {exc}")
-
-                    result = ai.generate_smart_comment(
-                        post_description=post_desc,
-                        username=username or "unknown",
-                        niche=(account_persona or {}).get("niche") or "general",
-                        language=comment_lang,
-                        post_caption=post_caption,
-                        account_persona=account_persona,
-                        app_language=language,
-                        post_screenshot_path=screenshot_path,
-                        require_relevance_decision=decision_mode,
-                        post_published=post_published,
-                        recent_comments=recent_comments,
-                        thread_context=thread_context,
-                        target_gender=target_gender,
-                    )
-                    # Written in another language than the one asked: the generator emptied it.
-                    # Skip the post; the custom comments below are for a generation that failed,
-                    # not for a text refused for its language.
-                    if result.get("wrong_language"):
-                        reason = (
-                            f"AI comment written in {result['wrong_language']}, "
-                            f"{comment_lang} was asked"
-                        )
-                        log("warning", f"Skipping comment for @{username}: {reason}")
-                        return skip_comment(reason, "comment_language")
-                    if (
-                        decision_mode
-                        and result.get("success")
-                        and result.get("should_comment") is not True
-                    ):
-                        reason = result.get("reasoning") or "post not comment-worthy"
-                        log(
-                            "info",
-                            f"Skipping comment for @{username}: {reason}",
-                        )
-                        return skip_comment(reason, "post_relevance")
-                    if result.get("success") and result.get("comment"):
-                        ai_comment = result["comment"]
-                        if is_comment_refusal(ai_comment):
-                            reason = "AI response was a refusal or unusable"
-                            log(
-                                "warning",
-                                f"AI comment refused/unusable for @{username}, skipping comment",
-                            )
-                            return skip_comment(reason, "ai_refusal")
-                        log("info", f'AI comment for @{username}: "{ai_comment}"')
-                        return original_comment_on_post(
-                            self_comment,
-                            comment_text=ai_comment,
-                            custom_comments=None,
-                            config=config,
-                            username=username,
-                            **{k: v for k, v in passthrough.items() if k != "ai_metadata"},
-                            **({"post_checked": post_checked} if post_checked is not None else {}),
-                            # Everything only this hook knows about how the comment was
-                            # produced, so the stored record answers "which post, which
-                            # model, what did it cost, why this comment" later on.
-                            ai_metadata={
-                                "source": "ai",
-                                # The capture is written BEFORE the comment exists — that is
-                                # deliberate: a comment refused downstream keeps its prompt, and
-                                # those are exactly the ones worth reading. The id travels here
-                                # so the action can bind the two once the comment is published.
-                                "capture_id": _record_prompt_capture(
-                                    result.get("prompt_capture"),
-                                    kind="comment",
-                                    username=username,
-                                    model=result.get("model"),
-                                    persona=account_persona,
-                                    meta={
-                                        "language": comment_lang,
-                                        "anti_tic_window": len(recent_comments or []),
-                                        "had_vision_description": bool(post_desc),
-                                        "decision_mode": bool(decision_mode),
-                                    },
-                                ),
-                                "model": result.get("model"),
-                                "cost_usd": result.get("cost_usd"),
-                                "reasoning": result.get("reasoning"),
-                                "post_caption": post_caption,
-                                "post_description": post_desc,
-                                # The FRAMED author when the header gave it (collab/repost
-                                # posts are signed by the original author, not the target).
-                                "post_author": post_author or username,
-                                "language": comment_lang,
-                            },
-                        )
-
-                    log("warning", "AI comment generation failed, falling back to the custom comments")
-                except Exception as exc:
-                    log("warning", f"AI comment hook error: {exc}")
-
-                return original_comment_on_post(
-                    self_comment,
-                    comment_text=comment_text,
-                    custom_comments=custom_comments,
-                    config=config,
-                    username=username,
-                    **passthrough,
-                )
-
-            CommentAction.comment_on_post = ai_comment_on_post
-            log("info", "AI Smart Comments hook installed")
-        except Exception as exc:
+            _install_comment_hooks(ai=ai, ai_config=ai_config, device=device, language=language, log=log)
+        except Exception as exc:  # noqa: BLE001 — a missing hook must never fail a run
             log("warning", f"Failed to install Smart Comments hook: {exc}")
 
     if ai_config.get("profileAnalysis", False) or decision_mode:

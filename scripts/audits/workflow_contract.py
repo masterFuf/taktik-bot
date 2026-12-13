@@ -63,15 +63,23 @@ from taktik.core.contract.shared import (  # noqa: E402
     AI_SCREENSHOT_DONE_EVENT,
     AI_SCREENSHOT_START_EVENT,
     AI_SPEND_EVENT,
+    COMMENT_SKIP_STAGE,
     ERROR_EVENT,
     LOG_EVENT,
     NETWORK_RESET_COMPLETE_EVENT,
+    PROFILE_LEFT_REASON,
     PROFILE_NOT_OPENED_CODE,
     SESSION_START_EVENT,
     STATUS_EVENT,
     STEP_METRIC_EVENT,
 )
 from taktik.core.contract.stop_reasons import CATALOGUES  # noqa: E402
+
+#: The closed sets the app gets as types although no field of a line names them: the reasons a run ends, the
+#: codes of a bridge's error, of a profile not opened, of a comment the AI did not write and of a profile the walk
+#: of its posts left (both carried in the free `details` of an `instagram_action`).
+NAMED_CATALOGUES: Tuple[OneOf, ...] = (*CATALOGUES, BRIDGE_ERROR_CODE, PROFILE_NOT_OPENED_CODE, COMMENT_SKIP_STAGE,
+                                       PROFILE_LEFT_REASON)
 
 #: Lines every bridge shares get one interface, referenced by each workflow.
 SHARED_LINES = {
@@ -613,8 +621,7 @@ def render(contracts: Tuple[WorkflowContract, ...] = WORKFLOW_CONTRACTS,
         exported += ["SettingCondition", "SettingBounds", "SettingType", "SettingDeclaration", "SettingsDeclaration",
                      "BotSettings", "WorkflowBotSettings"]
     shapes: Dict[str, Shape] = {}
-    catalogues: Dict[str, OneOf] = {catalogue.name: catalogue
-                                    for catalogue in (*CATALOGUES, BRIDGE_ERROR_CODE, PROFILE_NOT_OPENED_CODE)}
+    catalogues: Dict[str, OneOf] = {catalogue.name: catalogue for catalogue in NAMED_CATALOGUES}
     settings: set = set()
     filled: set = set()
     every_field = [
@@ -769,8 +776,7 @@ def as_data(contracts: Tuple[WorkflowContract, ...] = WORKFLOW_CONTRACTS,
         }
         for tool in tools
     }
-    catalogues = {catalogue.name: list(catalogue.values)
-                  for catalogue in (*CATALOGUES, BRIDGE_ERROR_CODE, PROFILE_NOT_OPENED_CODE)}
+    catalogues = {catalogue.name: list(catalogue.values) for catalogue in NAMED_CATALOGUES}
     return {"workflows": workflows, "tools": tool_data, "catalogues": catalogues,
             "errorPhrases": dict(BRIDGE_ERROR_PHRASES), "exports": exported}
 

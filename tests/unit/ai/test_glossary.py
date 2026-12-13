@@ -12,6 +12,7 @@ cached prefix), no loss of variety, and on a forced probe 1 mistake in 30 uses b
 
 from taktik.core.ai import glossary
 from taktik.core.ai.providers.openrouter import AIService
+from unit.ai_comment_models import two_locks
 
 
 def system_prompt(language, reply=False):
@@ -30,9 +31,10 @@ def system_prompt(language, reply=False):
     service._call_model = capture
     if reply:
         service.generate_comment_reply(comment_text="joli", username="x", language=language)
-    else:
-        service.generate_smart_comment(post_description="d", username="x", language=language)
-    return seen["stable"]
+        return seen["stable"]
+    writer, models = two_locks()
+    writer.generate_smart_comment("x", post_screenshot_path="post.png", language=language)
+    return "".join(b["text"] for b in models.writer_call()["system"] if b.get("cache_control"))
 
 
 def test_only_correct_forms_are_ever_shown():

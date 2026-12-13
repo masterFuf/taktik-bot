@@ -7,7 +7,7 @@ of imports.
 """
 
 # Models by task. Each task keeps its own constant, so one can move on its own measurement.
-MODEL_GENERATION = "qwen/qwen3.7-flash"  # comment / DM / persona / scheduler
+MODEL_GENERATION = "qwen/qwen3.7-flash"  # reply in a thread / DM / persona / scheduler
 # Classify a profile from its screenshot. Benched on 5 000 real profiles, with the production prompt
 # and inputs, against the classification Particle-1 had stored for each: same category 86.3 %, same
 # sub-niche 70.8 %; on 60 disagreements judged blind, right 22 times against 21 for Particle-1; median
@@ -18,6 +18,27 @@ MODEL_CLASSIFICATION = "qwen/qwen4-35b-a3b"
 # Post description. qwen was benched on 30 real posts and wrote the description in English
 # on 20 of them, against 0 for this model: the switch was refused on that measurement.
 MODEL_ANALYSIS = "google/gemini-3.1-flash-lite"
+
+# A comment on a post goes through two locks, each a model that SEES the post (`ai/comments/double_lock.py`).
+# Benched on 2026-12-13 on 11 posts nobody should comment (sexual, mourning, illness, violence) and 9 where
+# commenting goes without saying, each model answering the same instruction in one JSON.
+#
+# The first lock decides whether to comment, and says why not. At temperature 0.2 it refused the 11 on five
+# draws out of five and none of the 9; at 0.9 an explicit post passed once in six. 64 u$ a call, at 0.024 $
+# and 0.144 $ per million tokens in and out (prices read on 2026-12-13).
+MODEL_COMMENT_DECISION = "qwen/qwen4-35b-a3b"
+# The second lock writes the comment once the first said yes, and may still refuse. Behind the first lock:
+# 0 of the 11 commented, 0 of the 9 refused, comments graded 2.28 out of 3 blind (1.78 for the first model
+# writing alone). Alone, it commented a medical post at every draw: it never decides without the first lock.
+# 8.8 m$ a call, at 1.5 $ and 7.5 $ per million tokens; its reasoning cannot be turned off, hence the room.
+MODEL_COMMENT_WRITING = "google/gemini-4-hydrogen"
+COMMENT_DECISION_TEMPERATURE = 0.2
+COMMENT_DECISION_MAX_TOKENS = 700
+COMMENT_WRITING_TEMPERATURE = 0.9
+# It reasons 300 tokens or more before answering: under the ceilings of the other tasks (300 to 700), 4 of its
+# 36 answers in one step came back cut, and 38 of 72 when describing a post, billed all the same. 2 500 left
+# none of its 19 answers behind the first lock cut.
+COMMENT_WRITING_MAX_TOKENS = 2500
 
 # Waits before retrying a transient failure: two, growing, then give up. A third would only
 # hold a run on an upstream that is saturated for longer than a burst.
@@ -45,7 +66,9 @@ PROVIDER_PREFERENCE = {
 # serves the same weights at another precision (int4, fp4, fp8...), which is a model nobody measured.
 # Pinned with no fallback: when none of them answers, OpenRouter refuses with 404, which moves the
 # call to the task's fallback model (below), never to an unmeasured backend. Qwen 4 on its 5 000
-# profiles: Darkbloom (int4) served 4 983 calls, Chutes (fp4) 17.
+# profiles: Darkbloom (int4) served 4 983 calls, Chutes (fp4) 17. The comment decision is the same model
+# (MODEL_COMMENT_DECISION) and takes this pin with it: its own bench was served by Darkbloom on 270 calls
+# of 272 and Chutes on 2. One entry per model, so a model never has two pins.
 PROVIDER_PREFERENCE_BY_MODEL = {
     MODEL_CLASSIFICATION: {"order": ["darkbloom", "chutes"], "allow_fallbacks": False},
 }
@@ -61,11 +84,13 @@ AI_PROVIDERS = (PROVIDER_OPENROUTER, PROVIDER_ANTHROPIC)
 # The key a run takes when its host knows both: OpenRouter first, where the measured models are.
 RUN_PROVIDER_ORDER = (PROVIDER_OPENROUTER, PROVIDER_ANTHROPIC)
 
-# The engine's three model roles; the comments of the models above say which call takes which.
-TASK_GENERATION = "generation"          # comment / DM / persona / scheduler
-TASK_CLASSIFICATION = "classification"  # classify a profile from its screenshot
-TASK_ANALYSIS = "analysis"              # describe a post
-AI_TASKS = (TASK_GENERATION, TASK_CLASSIFICATION, TASK_ANALYSIS)
+# The engine's model roles; the comments of the models above say which call takes which.
+TASK_GENERATION = "generation"              # reply in a thread / DM / persona / scheduler
+TASK_CLASSIFICATION = "classification"      # classify a profile from its screenshot
+TASK_ANALYSIS = "analysis"                  # describe a post
+TASK_COMMENT_DECISION = "comment_decision"  # decide whether to comment a post, seeing it
+TASK_COMMENT_WRITING = "comment_writing"    # write that comment, seeing the post
+AI_TASKS = (TASK_GENERATION, TASK_CLASSIFICATION, TASK_ANALYSIS, TASK_COMMENT_DECISION, TASK_COMMENT_WRITING)
 
 # How a model stands for a task: benched by TAKTIK on real profiles, posts or comments, or put
 # there by TAKTIK without a bench yet (the desktop shows it as proposed, not yet measured).
@@ -80,12 +105,21 @@ MODELS_BY_TASK = {
     TASK_GENERATION: {PROVIDER_OPENROUTER: MODEL_GENERATION, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
     TASK_CLASSIFICATION: {PROVIDER_OPENROUTER: MODEL_CLASSIFICATION, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
     TASK_ANALYSIS: {PROVIDER_OPENROUTER: MODEL_ANALYSIS, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
+    TASK_COMMENT_DECISION: {PROVIDER_OPENROUTER: MODEL_COMMENT_DECISION, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
+    TASK_COMMENT_WRITING: {PROVIDER_OPENROUTER: MODEL_COMMENT_WRITING, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
 }
 MODEL_STATUS_BY_TASK = {
     TASK_GENERATION: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
     TASK_CLASSIFICATION: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
     TASK_ANALYSIS: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
+    TASK_COMMENT_DECISION: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
+    TASK_COMMENT_WRITING: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
 }
+
+# The tasks that run on a model measured for them or not at all: a comment published under somebody's post is
+# decided and written by models TAKTIK benched for it. At a provider where they are only proposed (Anthropic
+# today), the AI writes no comment and the run says why.
+MEASURED_MODEL_REQUIRED_TASKS = (TASK_COMMENT_DECISION, TASK_COMMENT_WRITING)
 
 # The model a task falls back on when its own did not respond, by task and by provider. A task or
 # a provider absent here never moves: one model failing its call must not change what writes to a

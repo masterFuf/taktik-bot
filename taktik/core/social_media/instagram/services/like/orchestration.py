@@ -5,12 +5,15 @@ from enum import Enum
 from typing import Callable, Dict, List, Any, Optional
 from loguru import logger
 
+from taktik.core.ai.comments.double_lock import post_needs_decision
+from taktik.core.contract.shared import PROFILE_LEFT_ADULT_CONTENT
 from taktik.core.social_media.instagram.actions.base.base_business import BaseBusinessAction
 from taktik.core.social_media.instagram.actions.base.base_business.term_exclusion import (
     PostVerdict,
     check_post_terms,
     still_the_post_checked,
 )
+from taktik.core.social_media.instagram.services.comment.prepared import PreparedComment
 from taktik.core.social_media.instagram.services.profile import ProfileBusiness
 from taktik.core.social_media.instagram.services.like.post_navigation import PostNavigationMixin
 from taktik.core.shared.behavior.like_method import should_double_tap_like, should_like_this_post
@@ -46,7 +49,12 @@ class FramedLike(Enum):
 
 
 class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
-    
+
+    #: Reads and judges the framed post for a comment by AI, before any gesture on it: set by the AI hooks
+    #: (`install_instagram_ai_hooks`) when the AI writes the comments, called with the walk and the
+    #: profile's handle; never raises. None without them: the walk likes and comments as it does without AI.
+    judge_post_before_comment: Optional[Callable[[Any, str], PreparedComment]] = None
+
     def __init__(self, device, session_manager=None, automation=None):
         super().__init__(device, session_manager, automation, "like")
         # The bridge monkeypatch (bridges/instagram/common/ipc_stats.py) wires the IPC
@@ -154,6 +162,8 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
             for shortfall_count in ('passed_by_draw', 'likes_refused', 'already_liked', 'posts_excluded',
                                     'unique_posts_seen'):
                 stats[shortfall_count] = sequential_stats.get(shortfall_count, 0)
+            if sequential_stats.get('left_profile'):
+                stats['left_profile'] = sequential_stats['left_profile']
             if sequential_stats.get('technical_failure'):
                 stats['technical_failure'] = True
                 stats['failure_stage'] = sequential_stats.get('failure_stage')
@@ -231,6 +241,8 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
             # Posts the account's excluded terms left out (`FramedLike.EXCLUDED`): neither liked nor
             # commented, said on the `term_exclusion` line.
             'posts_excluded': 0,
+            # Set when the walk left the profile before any gesture on a post (`PROFILE_LEFT_ADULT_CONTENT`).
+            'left_profile': None,
         }
         
         try:
@@ -332,8 +344,21 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
 
                 # A human glances at each post the first time they reach it, whatever brought it
                 # on screen (grid entry, vertical advance, reopen after a Reel). The deliberate
-                # description read is an engagement step (engagement_sequence).
-                self._glance_at_post()
+                # description read is an engagement step (engagement_sequence). When the AI writes the
+                # comment planned on this post, it judges the post during that glance, before any gesture.
+                comment_planned = should_comment and posts_commented < max_comments and comment_attempts < 3
+                prepared = None
+                judge = self.judge_post_before_comment
+                if judge is not None and post_needs_decision(comment_planned=comment_planned):
+                    prepared = self._judge_while_glancing(judge, username)
+                    comment_attempts += 1
+                    if prepared.leave_profile:
+                        self.logger.warning(
+                            f"🔞 @{username}: a post of sexual content — no like, no comment, leaving the profile")
+                        stats['left_profile'] = PROFILE_LEFT_ADULT_CONTENT
+                        break
+                else:
+                    self._glance_at_post()
 
                 # The plan decided how many likes; the draw only chooses which posts get them, and
                 # gives way once the likes owed reach the posts left to see (`should_like_this_post`).
@@ -353,17 +378,18 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
                     like_this_post = False
 
                 do_like_this = like_this_post and posts_liked < max_likes
-                do_comment_this = (
-                    should_comment
-                    and posts_commented < max_comments
-                    and comment_attempts < 3
-                )
+                # A comment the AI declined on this post is said already (`comment_skip`): the like stays.
+                do_comment_this = comment_planned and (prepared is None or prepared.skip_stage is None)
 
                 # The account's excluded terms, read once for this post: its like acts on this
-                # verdict (`like_current_post`), without a second reading of the caption.
+                # verdict (`like_current_post`), without a second reading of the caption. The AI's
+                # judgement made it on its own reading already.
                 post_checked = None
                 if do_like_this or do_comment_this:
-                    post_checked = check_post_terms(self, author_hint=username)
+                    if prepared is not None and prepared.post_checked is not None:
+                        post_checked = prepared.post_checked
+                    else:
+                        post_checked = check_post_terms(self, author_hint=username)
                     if not post_checked.allowed:
                         # Left out (said on the `term_exclusion` line): neither liked nor commented,
                         # and no like the screen refused.
@@ -380,7 +406,7 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
                         stats['already_liked'] += 1
                         do_like_this = False
                     if do_like_this or do_comment_this:
-                        if do_comment_this:
+                        if do_comment_this and prepared is None:
                             comment_attempts += 1
                         # Vary the choreography: like / read description / comment in a
                         # human, non-fixed order (A: like→read→comment, B: read→like→comment,
@@ -388,7 +414,8 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
                         sequence = plan_engagement_sequence(do_like_this, do_comment_this)
                         self.logger.debug(f"Post #{posts_seen}: engagement pattern {sequence}")
                         liked_ok, commented_ok = self._run_engagement_sequence(
-                            sequence, username, custom_comments, config, post_checked=post_checked
+                            sequence, username, custom_comments, config, post_checked=post_checked,
+                            prepared_comment=prepared,
                         )
                         if do_like_this and not liked_ok:
                             stats['likes_refused'] += 1
@@ -726,8 +753,22 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
             self.logger.debug(f"Post identity unreadable: {exc}")
             return ""
 
+    def _judge_while_glancing(self, judge: Callable[[Any, str], PreparedComment], username: str) -> PreparedComment:
+        """Judge the framed post during the glance at it: the wait before the first gesture is the
+        longer of the two, never their sum. The glance is drawn as `_glance_at_post` draws it; the
+        judgement (a reading of the post and one call, 2 s in the median of its bench) runs inside it,
+        and only what is left of the glance is waited after."""
+        glance_s = self._glance_seconds()
+        started = time.monotonic()
+        prepared = judge(self, username)
+        rest = glance_s - (time.monotonic() - started)
+        if rest > 0:
+            time.sleep(rest)
+        return prepared
+
     def _run_engagement_sequence(self, sequence, username, custom_comments, config,
-                                 post_checked: Optional[PostVerdict] = None) -> tuple:
+                                 post_checked: Optional[PostVerdict] = None,
+                                 prepared_comment: Optional[PreparedComment] = None) -> tuple:
         """Execute the ordered engagement steps (read / like / comment) for one post.
 
         A failed like aborts the rest. CRUCIALLY: reading a description can scroll the
@@ -737,7 +778,8 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
         On drift we abort the post's sequence rather than act on the wrong post.
 
         A post the account's excluded terms leave out at its like gets no comment either.
-        `post_checked` is the walk's verdict on this post, given to its like."""
+        `post_checked` is the walk's verdict on this post, given to its like; `prepared_comment` the
+        AI's judgement of it, given to its comment."""
         liked = commented = False
         sig_before_read = None   # set after a read → the next action must re-verify identity
         frame_lost = False       # the read moved the post and could not bring it back
@@ -769,7 +811,7 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
                         self.logger.warning("Failed to like — aborting this post's sequence")
                         break
                 else:  # comment
-                    if self._comment_current_post(username, custom_comments, config):
+                    if self._comment_current_post(username, custom_comments, config, prepared_comment):
                         commented = True
                     if self._stop_if_action_blocked(username, 'comment'):
                         break
@@ -786,15 +828,19 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
             self.logger.debug(f"read description skipped: {e}")
         return getattr(self.scroll_actions, "last_reading_reframed", None) is not False
 
-    def _comment_current_post(self, username, custom_comments, config) -> bool:
-        """Post a comment on the current post. Returns True if a comment was posted."""
+    def _comment_current_post(self, username, custom_comments, config,
+                              prepared_comment: Optional[PreparedComment] = None) -> bool:
+        """Post a comment on the current post. Returns True if a comment was posted. A post the AI
+        judged before the like carries its judgement (`prepared_comment`) to the AI comment hook."""
         try:
             from taktik.core.social_media.instagram.services.comment import CommentBusiness
             comment_business = CommentBusiness(self.device, self.session_manager, self.automation)
+            judged: Dict[str, Any] = {'prepared_comment': prepared_comment} if prepared_comment is not None else {}
             comment_result = comment_business.comment_on_post(
                 custom_comments=custom_comments,
                 config=config,
                 username=username,
+                **judged,
             )
             # CommentAction's public contract is a result dictionary. Keep a
             # compatibility guard so an optional hook returning the legacy

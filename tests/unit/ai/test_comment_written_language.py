@@ -13,15 +13,16 @@ import json
 import pytest
 
 from taktik.core.ai.providers.openrouter import AIService
+from unit.ai_comment_models import two_locks
 from unit.ai_written_texts import FRENCH_SUMMARIES_WITH_IDEOGRAPHS, FRENCH_WHERE_ENGLISH_WAS_ASKED
 
 CAPTION = "Golden hour over the harbour, shot on film last weekend"
 
 
 def _service(answer: dict) -> AIService:
-    svc = object.__new__(AIService)
-    svc.ipc = None
-    svc.model_generation = "test/model-generation"
+    """The comment's writer answers `answer` behind a yes of the first lock; a reply's writer too."""
+    svc, _models = two_locks(json.dumps({"should_comment": True, "anchor_source": "caption", **answer},
+                                        ensure_ascii=False))
     svc.text_completion = lambda *a, **k: {
         "success": True, "text": json.dumps(answer, ensure_ascii=False), "model": "m", "cost_usd": 0.0,
     }
@@ -36,7 +37,7 @@ def _comment_answer(comment: str) -> dict:
 @pytest.mark.parametrize("comment", FRENCH_WHERE_ENGLISH_WAS_ASKED)
 def test_a_french_comment_where_english_was_asked_is_refused(comment):
     out = _service(_comment_answer(comment)).generate_smart_comment(
-        post_description="", username="someone", language="en", post_caption=CAPTION,
+        "someone", post_screenshot_path="post.png", language="en", post_caption=CAPTION,
     )
 
     assert out["success"] is True
@@ -48,7 +49,7 @@ def test_the_same_comment_where_french_was_asked_goes_out():
     comment = FRENCH_WHERE_ENGLISH_WAS_ASKED[1]
 
     out = _service(_comment_answer(comment)).generate_smart_comment(
-        post_description="", username="someone", language="fr", post_caption=CAPTION,
+        "someone", post_screenshot_path="post.png", language="fr", post_caption=CAPTION,
     )
 
     assert out["comment"] == comment and out["should_comment"] is True
@@ -59,7 +60,7 @@ def test_ideographs_in_a_french_comment_are_refused():
     comment = "la lumière dorée rend ce port plus轻 ce soir"
 
     out = _service(_comment_answer(comment)).generate_smart_comment(
-        post_description="", username="someone", language="fr", post_caption=CAPTION,
+        "someone", post_screenshot_path="post.png", language="fr", post_caption=CAPTION,
     )
 
     assert out["comment"] == "" and out["wrong_language"] == "letters of another script (轻)"
@@ -72,7 +73,7 @@ def test_the_check_runs_on_the_comment_that_goes_out_the_safe_one_included():
               "safe_comment": "la lumière dorée sur le port est sublime"}
 
     out = _service(answer).generate_smart_comment(
-        post_description="", username="someone", language="en", post_caption=CAPTION,
+        "someone", post_screenshot_path="post.png", language="en", post_caption=CAPTION,
     )
 
     assert out["used_safe_comment"] is True
@@ -103,7 +104,7 @@ def test_a_reply_in_the_language_of_their_comment_is_not_checked_against_a_langu
 
 def test_the_summaries_texts_are_letters_of_another_script_for_a_comment_too():
     out = _service(_comment_answer(FRENCH_SUMMARIES_WITH_IDEOGRAPHS[0])).generate_smart_comment(
-        post_description="", username="someone", language="fr", post_caption=CAPTION,
+        "someone", post_screenshot_path="post.png", language="fr", post_caption=CAPTION,
     )
 
     assert out["comment"] == "" and out["wrong_language"].startswith("letters of another script")

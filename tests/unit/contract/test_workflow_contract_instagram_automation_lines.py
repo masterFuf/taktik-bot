@@ -294,7 +294,13 @@ def _ai_and_decision_lines(monkeypatch, tmp_path) -> List[Dict[str, Any]]:
     Image.new("RGB", (8, 8)).save(screenshot)
     ai.classify_profile_niche(username="a_profile", screenshot_path=str(screenshot), include_engagement=True)
     ai.analyze_post(screenshot_path=str(screenshot), username="a_profile")
-    ai.generate_smart_comment(post_description="A yoga pose", username="a_profile")
+    # A comment through its two locks: the first says yes, the second writes.
+    answers.extend([
+        json.dumps({"should_comment": True, "refusal": "", "post_language": "en", "decision_reason": "A yoga pose."}),
+        json.dumps({"should_comment": True, "anchor": "yoga pose", "anchor_source": "caption", "reasoning": "the pose",
+                    "comment": "This yoga pose looks so calm", "safe_comment": "Lovely calm light"}),
+    ])
+    ai.generate_smart_comment("a_profile", post_screenshot_path=str(screenshot), post_caption="A yoga pose")
     answers.append("fail")
     ai.analyze_post(screenshot_path=str(screenshot), username="a_profile")
     return sent

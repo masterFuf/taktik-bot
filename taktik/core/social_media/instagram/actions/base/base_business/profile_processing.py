@@ -279,6 +279,19 @@ class ProfileProcessingMixin:
             result.interaction_result = interaction
             acted = bool(interaction and interaction.get('actually_interacted', False))
 
+            # Left for a post of sexual content: filtered like a criterion, so the next pass says the
+            # profile is already filtered, and why, rather than coming back to it once it may be revisited.
+            # Nothing done on it, it is a filtered profile; what the start phase did stays done and counted.
+            left_profile = interaction.get('left_profile') if interaction else None
+            if left_profile and not acted:
+                self._leave_filtered(
+                    result, ProfileProcessingResult.FILTERED_CRITERIA, [left_profile], 'profiles_filtered',
+                    profile_data, source_type, source_name, account_id, session_id,
+                )
+                return result
+            if left_profile:
+                self._record_filtered_in_db(username, left_profile, source_type, source_name, account_id, session_id)
+
             # The engine leaves on the lock too: with nothing done, the profile is not lost either.
             if not acted and run_halt.arret_demande():
                 return result

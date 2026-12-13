@@ -105,8 +105,8 @@ AI_BLOCK = Shape(
         Field("textModel", "string", "The text model, instead of the default."),
         Field("nicheTaxonomy", "json", "The niches the classifier chooses from.", aliases=("niche_taxonomy",)),
         Field("profileAnalysis", "bool", "Judge each visited profile before engaging it.", default=False),
-        Field("smartComments", "bool", "Write the comments with the AI.", default=False),
-        Field("commentDecisionMode", "bool", "Let the AI decide whether to comment at all.", default=False),
+        Field("smartComments", "bool", "Write the comments with the AI: a model seeing the video decides whether "
+              "to comment it, then another writes the comment, and may still refuse.", default=False),
         Field("accountNiche", "string", "The acting account's niche, the verdicts are relative to it.",
               aliases=("account_niche",)),
         Field("accountSubNiche", "string", "Its sub-niche.", aliases=("account_sub_niche",)),

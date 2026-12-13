@@ -13,8 +13,9 @@ Usage:
     ai = AIService(api_key="sk-ant-...", ipc=_ipc, provider="anthropic")   # Anthropic
     result = ai.classify_profile(username="travel_lover", screenshot_path="/tmp/screenshot.png")
     result = ai.analyze_post(screenshot_path="/tmp/post.png")
-    # Comment/persona generation is mixed in from `ai/comments/generation.py`:
-    result = ai.generate_smart_comment(post_description="...", username="travel_lover", niche="travel")
+    # Comment/persona generation is mixed in from `ai/comments/generation.py`: the two locks of a
+    # comment on a post, both seeing it (`ai/comments/double_lock.py`).
+    result = ai.generate_smart_comment(username="travel_lover", post_screenshot_path="/tmp/post.png")
 """
 
 import time
@@ -38,9 +39,12 @@ from ..comments.generation import CommentGenerationMixin
 # the desktop app's copy is generated from.
 from ..openrouter_policy import (
     FALLBACK_MODELS_BY_TASK,
+    MEASURED_MODEL_REQUIRED_TASKS,
     MODEL_ANALYSIS,
     MODEL_CLASSIFICATION,
     MODEL_GENERATION,
+    MODEL_MEASURED,
+    MODEL_STATUS_BY_TASK,
     MODEL_TOTAL_TIMEOUT_SECONDS,
     MODELS_BY_TASK,
     PROVIDER_ANTHROPIC,
@@ -53,6 +57,8 @@ from ..openrouter_policy import (
     RETRYABLE_HTTP_STATUSES,
     TASK_ANALYSIS,
     TASK_CLASSIFICATION,
+    TASK_COMMENT_DECISION,
+    TASK_COMMENT_WRITING,
     TASK_GENERATION,
 )
 from ..credential import check_key_for
@@ -365,6 +371,13 @@ class AIService(CommentGenerationMixin):
         self.model_classification = MODELS_BY_TASK[TASK_CLASSIFICATION][provider]
         # Who takes its call when it did not respond; None where the policy declares no one.
         self.fallback_classification = FALLBACK_MODELS_BY_TASK[TASK_CLASSIFICATION].get(provider)
+        # The two locks of a comment on a post (`ai/comments/double_lock.py`), and whether both were
+        # measured at this provider: where they were not, the AI writes no comment at all.
+        self.model_comment_decision = MODELS_BY_TASK[TASK_COMMENT_DECISION][provider]
+        self.model_comment_writing = MODELS_BY_TASK[TASK_COMMENT_WRITING][provider]
+        self.comment_models_measured = all(
+            MODEL_STATUS_BY_TASK[task][provider] == MODEL_MEASURED for task in MEASURED_MODEL_REQUIRED_TASKS
+        )
         policy_models = {self.model_analysis, self.model_classification, self.model_generation}
         for parameter, requested in (("text_model", text_model), ("vision_model", vision_model)):
             if requested and requested not in policy_models:

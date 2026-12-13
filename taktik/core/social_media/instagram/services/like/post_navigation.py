@@ -595,7 +595,11 @@ class PostNavigationMixin:
         """Look at the post just reached: a short, varied glance (``content_dwell``), scaled by the
         session's attention. The caller takes it once it knows the post deserves it; the move
         itself (``_navigate_to_next_post_in_sequence``) never does."""
-        time.sleep(content_dwell(0) * self._behavior_reading_scale("profile_post_glance"))
+        time.sleep(self._glance_seconds())
+
+    def _glance_seconds(self) -> float:
+        """How long the glance at the post just reached lasts (`_glance_at_post`), drawn once."""
+        return content_dwell(0) * self._behavior_reading_scale("profile_post_glance")
 
     def _navigate_to_next_post_in_sequence(self) -> bool:
         try:

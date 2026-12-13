@@ -71,99 +71,6 @@ def test_install_ai_hooks_without_device_is_noop_and_logs_warning():
     assert logs == [("warning", "AI hooks: no device available, skipping")]
 
 
-def test_decide_comment_analyzes_exact_post_and_can_skip(monkeypatch):
-    from types import SimpleNamespace
-
-    from taktik.core.social_media.instagram.services.comment.action import (
-        CommentAction,
-    )
-
-    captured = {"original_calls": 0, "actions": []}
-    logs = []
-
-    def original_comment(*_args, **_kwargs):
-        captured["original_calls"] += 1
-        return True
-
-    monkeypatch.setattr(CommentAction, "comment_on_post", original_comment)
-    monkeypatch.setattr(
-        "taktik.core.social_media.instagram.workflows.common.ai_hooks.IPCEmitter.emit_action",
-        staticmethod(lambda *args, **kwargs: captured["actions"].append((args, kwargs))),
-    )
-
-    class Screenshot:
-        def save(self, *_args, **_kwargs):
-            return None
-
-    class Device:
-        def screenshot(self):
-            return Screenshot()
-
-    class FakeAI:
-        def analyze_post(self, **kwargs):
-            captured["analysis"] = kwargs
-            return {
-                "success": True,
-                "description": "Personal breakfast photo",
-                "post_language": "french",
-            }
-
-        def generate_smart_comment(self, **kwargs):
-            captured["generation"] = kwargs
-            return {
-                "success": True,
-                "should_comment": False,
-                "comment": "",
-                "reasoning": "Post unrelated to the cinema objective",
-            }
-
-    install_instagram_ai_hooks(
-        ai=FakeAI(),
-        ai_config={
-            "smartComments": True,
-            "postAnalysis": False,
-            "decision": {"mode": "decide", "dryRun": False},
-            "accountProfile": {
-                "niche": "Cinema",
-                "objective": "Build a cinema community",
-                "language": "fr",
-            },
-        },
-        device=Device(),
-        language="fr",
-        log=lambda *args: logs.append(args),
-    )
-
-    result = CommentAction.comment_on_post(
-        SimpleNamespace(),
-        username="candidate",
-    )
-
-    assert result == {
-        "commented": False,
-        "comment_text": None,
-        "errors": 0,
-        "success": False,
-        "skipped": True,
-        "skip_reason": "Post unrelated to the cinema objective",
-    }, logs
-    assert captured["analysis"]["username"] == "candidate"
-    assert captured["generation"]["require_relevance_decision"] is True
-    assert captured["generation"]["post_description"] == "Personal breakfast photo"
-    assert captured["original_calls"] == 0
-    assert captured["actions"][-1:] == [(
-        (
-            "comment_skip",
-            "candidate",
-            {
-                "reason": "Post unrelated to the cinema objective",
-                "stage": "post_relevance",
-            },
-        ),
-        {},
-    )]
-
-
 @pytest.mark.parametrize(
     "base_lang, post_language, expected",
     [
@@ -791,7 +698,7 @@ def test_both_paths_agree_on_when_the_verdict_is_wanted(monkeypatch):
         assert asked["verdict"] is expected, f"paths disagree for {ai_config}"
 
 
-# --- Grounded comment pipeline: framing, hygiene, temporal anchor, anti-tics ---
+# --- The comment hook: the two locks, from one reading of the post, failing closed ---
 
 class _FramedScroll:
     """Stand-in scroll_actions: a framed post whose caption carries UI chrome."""
@@ -800,6 +707,7 @@ class _FramedScroll:
         self._caption = caption
         self._header_desc = header_desc
         self._last_reveal_scroll_px = 0
+        self.readings = 0
 
     def expand_caption_if_truncated(self):
         return False
@@ -820,7 +728,11 @@ class _FramedScroll:
 
     def read_framed_caption(self):
         """The one reading of a caption (`PostReadingMixin.read_framed_caption`): nothing to expand here."""
+        self.readings += 1
         return {**self.framed_post_context(), "reframed": True}
+
+    def framed_post_identity(self):
+        return self._header_desc
 
 
 class _CroppableShot:
@@ -833,199 +745,292 @@ class _CroppableShot:
         return None
 
 
-def _install_comment_hook(monkeypatch, ai, captured, ai_config=None):
+FRENCH_ACCOUNT = {"smartComments": True, "postAnalysis": False,
+                  "accountProfile": {"niche": "Cinema", "language": "fr"}}
+
+
+def _install_comment_hook(monkeypatch, ai, captured, ai_config=None, recent=()):
+    """The AI comment hook installed on `ai`; what the action published, the `comment_skip` stages
+    said and the prompt captures written go to `captured`."""
     from taktik.core.social_media.instagram.services.comment.action import (
         CommentAction,
     )
+    import taktik.core.social_media.instagram.workflows.common.ai_hooks as ai_hooks
 
     def original_comment(*_args, **kwargs):
         captured["posted"] = kwargs
         return {"commented": True, "success": True, "errors": 0, "comment_text": kwargs.get("comment_text")}
 
+    def emit_action(kind, _username, data=None, *_a, **_k):
+        if kind == "comment_skip":
+            captured.setdefault("skips", []).append(data["stage"])
+
     monkeypatch.setattr(CommentAction, "comment_on_post", original_comment)
-    monkeypatch.setattr(
-        "taktik.core.social_media.instagram.workflows.common.ai_hooks.IPCEmitter.emit_action",
-        staticmethod(lambda *a, **k: None),
-    )
-    # The analysis cache facade reaches the LIVE local DB — a unit test must neither read a
-    # stale row from it nor WRITE a fixture row into it.
-    for method in ("load", "store", "mark_reused"):
-        monkeypatch.setattr(
-            "taktik.core.social_media.instagram.workflows.common.ai_hooks."
-            f"InstagramPostAnalysis.{method}",
-            staticmethod(lambda *a, **k: None),
-        )
+    monkeypatch.setattr(ai_hooks.IPCEmitter, "emit_action", staticmethod(emit_action))
+    monkeypatch.setattr(ai_hooks.InstagramPostedComments, "recent_texts",
+                        staticmethod(lambda account_id=None, limit=12: list(recent)))
+    monkeypatch.setattr(ai_hooks, "_record_prompt_capture",
+                        lambda *a, **k: captured.setdefault("captures", []).append(k) or 7)
 
     class Device:
         def screenshot(self):
             return _CroppableShot()
 
-    install_instagram_ai_hooks(
-        ai=ai,
-        ai_config=ai_config or {
-            "smartComments": True,
-            "postAnalysis": False,
-            "accountProfile": {"niche": "Cinema", "language": "fr"},
-        },
-        device=Device(),
-        language="fr",
-        log=lambda *_a: None,
-    )
+    install_instagram_ai_hooks(ai=ai, ai_config=ai_config or FRENCH_ACCOUNT, device=Device(), language="fr",
+                               log=lambda *_a: None)
     return CommentAction
 
 
-def test_verified_framing_always_runs_vision_and_passes_publish_date(monkeypatch):
+def _post(caption, **extra):
     from types import SimpleNamespace
 
+    return SimpleNamespace(scroll_actions=_FramedScroll(caption), _get_account_id=lambda: None, **extra)
+
+
+def test_the_post_is_judged_then_written_from_one_reading(monkeypatch):
+    from unit.ai_comment_models import block_texts, two_locks, written
+    from taktik.core.ai.openrouter_policy import MODEL_COMMENT_DECISION, MODEL_COMMENT_WRITING
+
     captured = {}
+    ai, models = two_locks(written(anchor="Tournage du clip", comment="Ce tournage du clip à Lyon donne envie"))
+    action_cls = _install_comment_hook(monkeypatch, ai, captured, recent=["Le rendu est top"])
+    host = _post("jane_doe Tournage du clip hier soir à Lyon moins")
 
-    class FakeAI:
-        def analyze_post(self, **kwargs):
-            captured["analysis"] = kwargs
-            return {"success": True, "description": "Un plateau de tournage", "post_language": "french"}
-
-        def generate_smart_comment(self, **kwargs):
-            captured["generation"] = kwargs
-            return {"success": True, "should_comment": True, "comment": "Belle lumière sur ce plateau",
-                    "reasoning": "r"}
-
-    action_cls = _install_comment_hook(monkeypatch, FakeAI(), captured)
-    host = SimpleNamespace(
-        scroll_actions=_FramedScroll("jane_doe Tournage du clip hier soir à Lyon moins"),
-        _get_account_id=lambda: None,
-    )
-    monkeypatch.setattr(
-        "taktik.core.social_media.instagram.workflows.common.ai_hooks."
-        "InstagramPostedComments.recent_texts",
-        staticmethod(lambda account_id=None, limit=12: ["Le rendu est top 🔥"]),
-    )
     result = action_cls.comment_on_post(host, username="jane_doe")
 
     assert result.get("commented") is True
-    # postAnalysis toggle is OFF and decision mode OFF: vision ran anyway (framing verified).
-    assert "analysis" in captured
-    gen = captured["generation"]
-    # Caption reached the model CLEANED: no glued handle, no trailing collapse word.
-    assert gen["post_caption"] == "Tournage du clip hier soir à Lyon"
+    assert models.models() == [MODEL_COMMENT_DECISION, MODEL_COMMENT_WRITING]
+    assert host.scroll_actions.readings == 1, "the caption is read once for both locks"
+    decision, writer = models.calls
+    # The caption reached both models CLEANED: no glued handle, no trailing collapse word.
+    assert '"Tournage du clip hier soir à Lyon"' in decision["user"]
+    assert '"Tournage du clip hier soir à Lyon"' in writer["user"]
     # Publish label from the header content-desc reached the temporal anchor.
-    assert "16 juillet" in gen["post_published"]
+    assert "16 juillet" in writer["user"]
     # The account's recent comments reached the anti-tic guard.
-    assert gen["recent_comments"] == ["Le rendu est top 🔥"]
+    assert "Le rendu est top" in models.writer_system()
+    # Both locks answer the same stable half, in the language the comment will be written in.
+    assert block_texts(decision["system"])[0] == block_texts(writer["system"])[0]
+    assert captured["posted"]["comment_text"] == "Ce tournage du clip à Lyon donne envie"
+    assert captured["posted"]["ai_metadata"]["model"] == MODEL_COMMENT_WRITING
+    meta = captured["captures"][0]["meta"]
+    assert meta["decision_model"] == MODEL_COMMENT_DECISION
+    assert meta["anchor_source"] == "caption"
+
+
+def test_a_post_the_first_lock_declines_gets_no_writer(monkeypatch):
+    from unit.ai_comment_models import DECISION_OTHER, two_locks
+    from taktik.core.ai.openrouter_policy import MODEL_COMMENT_DECISION
+
+    captured = {}
+    ai, models = two_locks(decision_answer=DECISION_OTHER)
+    action_cls = _install_comment_hook(monkeypatch, ai, captured)
+
+    result = action_cls.comment_on_post(_post("jane_doe Une pensée pour notre ami parti trop tôt"),
+                                        username="jane_doe", custom_comments=["Superbe photo"])
+
+    assert result["skipped"] is True and result["skip_reason"] == "Un hommage à un défunt."
+    assert models.models() == [MODEL_COMMENT_DECISION]
+    assert captured["skips"] == ["post_declined"]
+    assert "posted" not in captured, "no custom comment in place of the AI's"
+
+
+def test_a_post_of_sexual_content_is_said_as_such(monkeypatch):
+    from unit.ai_comment_models import DECISION_ADULT, two_locks
+
+    captured = {}
+    ai, models = two_locks(decision_answer=DECISION_ADULT)
+    action_cls = _install_comment_hook(monkeypatch, ai, captured)
+
+    result = action_cls.comment_on_post(_post("jane_doe Nouvelle séance photo"), username="jane_doe")
+
+    assert result["skipped"] is True
+    assert captured["skips"] == ["post_adult"]
+    assert len(models.calls) == 1 and "posted" not in captured
+
+
+def test_the_first_lock_s_language_vetoes_a_post_whose_caption_says_nothing(monkeypatch):
+    import json
+
+    from unit.ai_comment_models import two_locks
+
+    captured = {}
+    dutch = json.dumps({"should_comment": True, "refusal": "", "post_language": "nl",
+                        "decision_reason": "Een mooie winkel."})
+    ai, models = two_locks(decision_answer=dutch)
+    action_cls = _install_comment_hook(monkeypatch, ai, captured)
+
+    result = action_cls.comment_on_post(_post("jane_doe"), username="jane_doe")
+
+    assert result["skipped"] is True
+    assert captured["skips"] == ["post_language"]
+    assert len(models.calls) == 1, "no comment written in a language the account does not speak"
+
+
+def test_a_writer_that_fails_leaves_the_post_without_comment(monkeypatch):
+    from unit.ai_comment_models import two_locks
+
+    captured = {}
+    ai, models = two_locks({"success": False, "error": "provider down"})
+    action_cls = _install_comment_hook(monkeypatch, ai, captured)
+
+    result = action_cls.comment_on_post(_post("jane_doe Tournage du clip hier soir à Lyon"),
+                                        username="jane_doe", custom_comments=["Superbe photo"])
+
+    assert result["skipped"] is True
+    assert captured["skips"] == ["writer_failed"]
+    assert "posted" not in captured, "no custom comment in place of the AI's"
+
+
+def test_a_writer_that_raises_is_said_and_never_replaced(monkeypatch):
+    from unit.ai_comment_models import two_locks
+
+    captured = {}
+    ai, models = two_locks()
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("socket closed")
+
+    ai.generate_smart_comment = broken
+    action_cls = _install_comment_hook(monkeypatch, ai, captured)
+
+    result = action_cls.comment_on_post(_post("jane_doe Tournage du clip hier soir à Lyon"),
+                                        username="jane_doe", custom_comments=["Superbe photo"])
+
+    assert result["skipped"] is True
+    assert captured["skips"] == ["writer_failed"]
+    assert "posted" not in captured, "no custom comment in place of the AI's"
+
+
+def test_comment_models_never_measured_read_nothing_and_pay_nothing(monkeypatch):
+    from unit.ai_comment_models import two_locks
+
+    captured = {}
+    ai, models = two_locks(provider="anthropic")
+    action_cls = _install_comment_hook(monkeypatch, ai, captured)
+    host = _post("jane_doe Tournage du clip hier soir à Lyon")
+
+    result = action_cls.comment_on_post(host, username="jane_doe")
+
+    assert result["skipped"] is True
+    assert captured["skips"] == ["models_unmeasured"]
+    assert models.calls == [] and host.scroll_actions.readings == 0
+
+
+def test_a_post_judged_in_the_walk_is_written_without_a_second_judgement(monkeypatch):
+    from unit.ai_comment_models import two_locks
+    from taktik.core.ai.openrouter_policy import MODEL_COMMENT_DECISION, MODEL_COMMENT_WRITING
+    from taktik.core.social_media.instagram.services.like.orchestration import LikeOrchestration
+
+    captured = {}
+    ai, models = two_locks()
+    action_cls = _install_comment_hook(monkeypatch, ai, captured)
+    host = _post("jane_doe Tournage du clip hier soir à Lyon")
+
+    prepared = LikeOrchestration.judge_post_before_comment(host, "jane_doe")
+    result = action_cls.comment_on_post(host, username="jane_doe", prepared_comment=prepared)
+
+    assert result.get("commented") is True
+    assert models.models() == [MODEL_COMMENT_DECISION, MODEL_COMMENT_WRITING]
+    assert host.scroll_actions.readings == 1
+
+
+def test_a_post_that_moved_after_its_judgement_gets_no_comment(monkeypatch):
+    from unit.ai_comment_models import two_locks
+    from taktik.core.social_media.instagram.services.like.orchestration import LikeOrchestration
+
+    captured = {}
+    ai, models = two_locks()
+    action_cls = _install_comment_hook(monkeypatch, ai, captured)
+    host = _post("jane_doe Tournage du clip hier soir à Lyon")
+    prepared = LikeOrchestration.judge_post_before_comment(host, "jane_doe")
+    host.scroll_actions._header_desc = "john_doe a publié un(e) photo le 2 août"
+
+    result = action_cls.comment_on_post(host, username="jane_doe", prepared_comment=prepared)
+
+    assert result["skipped"] is True
+    assert captured["skips"] == ["post_changed"]
+    assert len(models.calls) == 1, "judged once, never written"
+
+
+def test_a_judgement_that_raises_is_said_and_never_stops_the_walk(monkeypatch):
+    from unit.ai_comment_models import two_locks
+    from taktik.core.social_media.instagram.services.like.orchestration import LikeOrchestration
+
+    captured = {}
+    ai, _models = two_locks()
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("caption reader lost")
+
+    action_cls = _install_comment_hook(monkeypatch, ai, captured)
+    host = _post("jane_doe Tournage du clip hier soir à Lyon")
+    host.scroll_actions.read_framed_caption = broken
+    monkeypatch.setattr(
+        "taktik.core.social_media.instagram.workflows.common.ai_hooks.excluded_terms_of", broken)
+
+    prepared = LikeOrchestration.judge_post_before_comment(host, "jane_doe")
+
+    assert prepared.skip_stage == "decision_failed" and prepared.leave_profile is False
+    assert captured["skips"] == ["decision_failed"]
+    assert action_cls.comment_on_post is not None
 
 
 def test_an_italian_caption_is_not_commented_by_a_french_account(monkeypatch):
     """The image guard only speaks when the caption says nothing. An Italian caption used to
     SAY something — French, with confidence ("la", "un", the grave accents) — so the guard
-    stood aside and the French account wrote a French comment under an Italian post, even with
-    the image analysis naming the language correctly."""
-    from types import SimpleNamespace
+    stood aside and the French account wrote a French comment under an Italian post."""
+    from unit.ai_comment_models import two_locks
 
     captured = {}
+    ai, models = two_locks()
+    action_cls = _install_comment_hook(monkeypatch, ai, captured)
+    host = _post("jane_doe La nuova collezione è finalmente arrivata, venite a trovarci in negozio sabato "
+                 "con tutti gli amici")
 
-    class FakeAI:
-        def analyze_post(self, **kwargs):
-            return {"success": True, "description": "Una vetrina di vestiti", "post_language": "italian"}
-
-        def generate_smart_comment(self, **kwargs):
-            captured["generation"] = kwargs
-            return {"success": True, "should_comment": True, "comment": "Superbe vitrine", "reasoning": "r"}
-
-    action_cls = _install_comment_hook(monkeypatch, FakeAI(), captured)
-    monkeypatch.setattr(
-        "taktik.core.social_media.instagram.workflows.common.ai_hooks."
-        "InstagramPostedComments.recent_texts",
-        staticmethod(lambda account_id=None, limit=12: []),
-    )
-    host = SimpleNamespace(
-        scroll_actions=_FramedScroll(
-            "jane_doe La nuova collezione è finalmente arrivata, venite a trovarci in negozio sabato "
-            "con tutti gli amici"
-        ),
-        _get_account_id=lambda: None,
-    )
     result = action_cls.comment_on_post(host, username="jane_doe")
 
     assert result["skipped"] is True
-    assert "generation" not in captured, "no comment is written in a language the account does not speak"
-    assert "posted" not in captured
+    assert captured["skips"] == ["caption_language"]
+    assert models.calls == [], "no model paid for a post in a language the account does not speak"
 
 
 def test_an_account_without_a_known_language_does_not_comment_a_spanish_post(monkeypatch):
     """No persona, so no account language: the account follows a French or English caption and
     stays silent under any other, like on TikTok."""
-    from types import SimpleNamespace
+    from unit.ai_comment_models import two_locks
 
     captured = {}
+    ai, models = two_locks()
+    action_cls = _install_comment_hook(monkeypatch, ai, captured,
+                                       ai_config={"smartComments": True, "postAnalysis": False})
+    host = _post("jane_doe Nuestra nueva colección ya está disponible, ven a verla a la tienda este sábado")
 
-    class FakeAI:
-        def analyze_post(self, **kwargs):
-            return {"success": True, "description": "Una tienda de ropa", "post_language": "spanish"}
-
-        def generate_smart_comment(self, **kwargs):
-            captured["generation"] = kwargs
-            return {"success": True, "should_comment": True, "comment": "Qué bonita tienda", "reasoning": "r"}
-
-    action_cls = _install_comment_hook(
-        monkeypatch, FakeAI(), captured, ai_config={"smartComments": True, "postAnalysis": False},
-    )
-    monkeypatch.setattr(
-        "taktik.core.social_media.instagram.workflows.common.ai_hooks."
-        "InstagramPostedComments.recent_texts",
-        staticmethod(lambda account_id=None, limit=12: []),
-    )
-    host = SimpleNamespace(
-        scroll_actions=_FramedScroll(
-            "jane_doe Nuestra nueva colección ya está disponible, ven a verla a la tienda este sábado"
-        ),
-        _get_account_id=lambda: None,
-    )
     result = action_cls.comment_on_post(host, username="jane_doe")
 
     assert result["skipped"] is True
-    assert "generation" not in captured
+    assert models.calls == []
     assert "posted" not in captured
 
 
 def test_a_comment_written_in_another_language_than_asked_is_skipped_not_replaced(monkeypatch):
     """Audit of October 2026: a French account under English captions, the prompt asking English,
-    the model writing French. The generator refuses that comment; the hook must then skip the
-    post, not fall back on the custom comments as it does when the generation fails."""
-    import json
-    from types import SimpleNamespace
-
-    from taktik.core.ai.providers.openrouter import AIService
+    the model writing French. The generator refuses that comment; the hook then skips the post,
+    and never falls back on the custom comments."""
+    from unit.ai_comment_models import two_locks, written
     from unit.ai_written_texts import FRENCH_WHERE_ENGLISH_WAS_ASKED
 
     captured = {}
-    ai = object.__new__(AIService)
-    ai.ipc = None
-    ai.model_generation = "test/model"
-    ai.analyze_post = lambda **kwargs: {
-        "success": True, "description": "Golden light over a harbour at dusk", "post_language": "english",
-    }
-    answer = {"anchor": "Golden hour", "reasoning": "the light", "comment": FRENCH_WHERE_ENGLISH_WAS_ASKED[1],
-              "safe_comment": FRENCH_WHERE_ENGLISH_WAS_ASKED[1]}
-
-    def completion(*_args, **kwargs):
-        captured["asked"] = _args[0] if _args else kwargs.get("system_prompt")
-        return {"success": True, "text": json.dumps(answer, ensure_ascii=False), "model": "m", "cost_usd": 0.0}
-
-    ai.text_completion = completion
+    french = FRENCH_WHERE_ENGLISH_WAS_ASKED[1]
+    ai, models = two_locks(written(anchor="Golden hour", comment=french, safe_comment=french))
     action_cls = _install_comment_hook(monkeypatch, ai, captured)
-    monkeypatch.setattr(
-        "taktik.core.social_media.instagram.workflows.common.ai_hooks."
-        "InstagramPostedComments.recent_texts",
-        staticmethod(lambda account_id=None, limit=12: []),
-    )
-    host = SimpleNamespace(
-        scroll_actions=_FramedScroll("jane_doe Golden hour over the harbour, shot on film last weekend"),
-        _get_account_id=lambda: None,
-    )
+    host = _post("jane_doe Golden hour over the harbour, shot on film last weekend")
 
     result = action_cls.comment_on_post(host, username="jane_doe", custom_comments=["Superbe photo"])
 
-    assert "Write in English" in "".join(block["text"] for block in captured["asked"])
+    assert "Write in English" in models.writer_system()
     assert result["skipped"] is True and "fr" in result["skip_reason"]
+    assert captured["skips"] == ["comment_language"]
     assert "posted" not in captured, "no text in another language, and no custom comment in its place"
 
 
@@ -1039,6 +1044,9 @@ def test_a_french_account_does_not_answer_a_german_comment_in_a_thread(monkeypat
     asked = []
 
     class FakeAI:
+        comment_models_measured = True
+        provider = "openrouter"
+
         def generate_comment_reply(self, **kwargs):
             asked.append(kwargs)
             return {"success": True, "should_reply": True, "reply": "Merci beaucoup !"}
@@ -1054,22 +1062,17 @@ def test_a_french_account_does_not_answer_a_german_comment_in_a_thread(monkeypat
 def test_no_context_at_all_is_skipped_not_invented(monkeypatch):
     from types import SimpleNamespace
 
+    from unit.ai_comment_models import two_locks
+
     captured = {}
-
-    class FakeAI:
-        def analyze_post(self, **kwargs):
-            raise AssertionError("no framing -> vision must not run")
-
-        def generate_smart_comment(self, **kwargs):
-            raise AssertionError("nothing to ground on -> generation must not run")
-
-    action_cls = _install_comment_hook(monkeypatch, FakeAI(), captured)
-    # No scroll_actions at all: no framed context, no caption -> nothing to ground on.
-    host = SimpleNamespace()
-    result = action_cls.comment_on_post(host, username="_jimmy_demo")
+    ai, models = two_locks()
+    action_cls = _install_comment_hook(monkeypatch, ai, captured)
+    # No scroll_actions at all: no framed post, no caption -> no picture to show the models.
+    result = action_cls.comment_on_post(SimpleNamespace(), username="_jimmy_demo")
 
     assert result["skipped"] is True
-    assert "posted" not in captured
+    assert captured["skips"] == ["missing_context"]
+    assert models.calls == [] and "posted" not in captured
 
 
 # --- The account's excluded terms: no AI paid for a profile or a post they leave out ---
@@ -1100,31 +1103,21 @@ def test_a_profile_left_out_by_the_excluded_terms_costs_no_profile_analysis(monk
 def test_a_post_left_out_by_the_excluded_terms_gets_no_comment_written(monkeypatch):
     from types import SimpleNamespace
 
+    from unit.ai_comment_models import two_locks
     from taktik.core.shared.filtering.excluded_terms import ExcludedTerms
     import taktik.core.social_media.instagram.actions.base.base_business.term_exclusion as term_exclusion
 
     captured = {}
     said = []
     monkeypatch.setattr(term_exclusion.IPCEmitter, "emit_term_exclusion", staticmethod(lambda *a: said.append(a)))
-
-    class FakeAI:
-        def analyze_post(self, **kwargs):
-            captured["paid"] = True
-            return {"success": False}
-
-        def generate_smart_comment(self, **kwargs):
-            captured["paid"] = True
-            return {"success": False}
-
-    action_cls = _install_comment_hook(monkeypatch, FakeAI(), captured)
-    host = SimpleNamespace(
-        scroll_actions=_FramedScroll("jane_doe Tournage du clip Zorvak hier soir moins"),
-        session_manager=SimpleNamespace(excluded_terms=ExcludedTerms(post_terms=("zorvak",))),
-        _get_account_id=lambda: None,
-    )
+    ai, models = two_locks()
+    action_cls = _install_comment_hook(monkeypatch, ai, captured)
+    host = _post("jane_doe Tournage du clip Zorvak hier soir moins",
+                 session_manager=SimpleNamespace(excluded_terms=ExcludedTerms(post_terms=("zorvak",))))
 
     result = action_cls.comment_on_post(host, username="jane_doe")
 
     assert result["commented"] is False
-    assert "paid" not in captured and "posted" not in captured
+    assert models.calls == [] and "posted" not in captured
     assert said == [("post_excluded_term", "jane_doe", "zorvak", "caption")]
+    assert captured["skips"] == ["excluded_terms"]

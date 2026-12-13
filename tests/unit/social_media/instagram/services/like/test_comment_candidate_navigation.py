@@ -15,6 +15,8 @@ class _CommentOnlyHarness:
     default_config = {}
     _notify_gesture = staticmethod(LikeOrchestration._notify_gesture)
     _glance_at_post = LikeOrchestration._glance_at_post
+    _glance_seconds = LikeOrchestration._glance_seconds
+    judge_post_before_comment = None
 
     def __init__(self, comment_results):
         self.logger = _Logger()
@@ -46,6 +48,7 @@ class _CommentOnlyHarness:
         _custom_comments,
         _config,
         post_checked=None,
+        prepared_comment=None,
     ):
         self.sequences.append(sequence)
         return False, next(self._comment_results)

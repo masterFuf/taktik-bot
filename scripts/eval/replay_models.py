@@ -5,35 +5,30 @@ and picks the wrong niche costs far more than it saves, and a comment that reads
 costs the account. The only honest way to decide is to replay calls we ALREADY paid for, on
 real data, and look at what comes back.
 
-Everything needed is already stored:
+Everything needed is already stored: `profile_qualification` keeps the model's raw JSON output
+(`ai_classification`) for 23k+ profiles, and `ai_screenshots` keeps the very screenshot each one was
+classified from. So a replay needs no device, no run and no session — just the same inputs through
+the same production functions with a different model name. The classifications are scored
+automatically, because a taxonomy is a closed vocabulary and agreement is a fact.
 
-  - `profile_qualification` keeps the model's raw JSON output (`ai_classification`) for 23k+
-    profiles, and `ai_screenshots` keeps the very screenshot each one was classified from;
-  - `posted_comments` keeps the caption, the post description, the comment that went out, the
-    model that wrote it and what it cost.
-
-So a replay needs no device, no run and no session — just the same inputs through the same
-production functions with a different model name.
-
-WHAT IT DOES NOT DO: judge the comments. A comment is a matter of voice and taste, and an LLM
-judge would cost as much as the test while replacing the only opinion that counts. Comments are
-printed side by side; the profile classifications ARE scored automatically, because a taxonomy
-is a closed vocabulary and agreement is a fact.
+Comments are not replayed here: both models of a comment see the post's picture
+(`taktik/core/ai/comments/double_lock.py`), and `posted_comments` keeps none.
+`replay_by_account.py --posts` replays them from the post screenshots.
 
 Usage
 -----
     # See what it would cost — no API call, no spend:
-    python scripts/eval/replay_models.py --profiles 50 --comments 50 \
+    python scripts/eval/replay_models.py --profiles 50 \
         --models google/gemini-3.1-flash-lite,openai/gpt-5.6-luna
 
     # Actually run it, never spending more than $1:
     OPENROUTER_API_KEY=sk-or-... python scripts/eval/replay_models.py \
-        --profiles 50 --comments 50 --models ... --taxonomy niche_taxonomy.json \
+        --profiles 50 --models ... --taxonomy niche_taxonomy.json \
         --run --budget 1.0
 
     # The same on Anthropic's own API (the Claude models only, named as Anthropic names them):
     ANTHROPIC_API_KEY=sk-ant-... python scripts/eval/replay_models.py --provider anthropic \
-        --profiles 60 --comments 30 --models claude-haiku-5-5 --taxonomy niche_taxonomy.json \
+        --profiles 60 --models claude-haiku-5-5 --taxonomy niche_taxonomy.json \
         --run --budget 1.0
 
 The budget is enforced on the cost each call reports through the same `ai_spend` event production
@@ -74,7 +69,6 @@ from taktik.core.database.ai_benchmark import AIBenchmark  # noqa: E402
 # 2026-08-20..22 (1 799 profiles, 107 comments). Used ONLY for the dry-run estimate; the real
 # ceiling is enforced against what OpenRouter bills per call.
 REFERENCE_PROFILE_USD = 0.00114  # no prompt-cache hit on a replay: the prefix is billed in full
-REFERENCE_COMMENT_USD = 0.00100
 REFERENCE_MODEL_IN_PER_M = 0.25
 REFERENCE_MODEL_OUT_PER_M = 1.50
 
@@ -177,22 +171,6 @@ def sample_profiles(conn: sqlite3.Connection, count: int, seed: int) -> List[sql
         seen = {row["username"] for row in picked}
         picked.extend(row for row in rows if row["username"] not in seen)
     return picked[:count]
-
-
-def sample_comments(conn: sqlite3.Connection, count: int, seed: int) -> List[sqlite3.Row]:
-    """`count` comments that actually went out, with the context they were written from."""
-    rows = conn.execute(
-        """
-        SELECT target_username, post_author, post_caption, post_description,
-               comment_text, ai_model, language, posted_at, account_id
-        FROM posted_comments
-        WHERE platform = 'instagram' AND kind = 'comment'
-          AND comment_text IS NOT NULL AND comment_text <> ''
-          AND (post_caption IS NOT NULL AND post_caption <> '')
-        """
-    ).fetchall()
-    random.Random(seed).shuffle(rows)
-    return rows[:count]
 
 
 def load_persona(conn: sqlite3.Connection, username: str) -> Optional[Dict[str, Any]]:
@@ -326,6 +304,10 @@ def service_on(model: str, credential: AICredential, spend: SpendCapture, taxono
     # A bench measures the model it names: the task's fallback answering in its place would be scored as that model.
     service.fallback_classification = None
     service.model_generation = model
+    # Both locks of a comment on the model named; the bench is how a model gets measured on them.
+    service.model_comment_decision = model
+    service.model_comment_writing = model
+    service.comment_models_measured = True
     # Display aliases some call sites read for their labels — kept in step so a log line never
     # names a model that was not called.
     service.vision_model = model
@@ -429,78 +411,13 @@ def replay_profiles(
     return results
 
 
-def replay_comments(
-    model: str,
-    rows: List[sqlite3.Row],
-    persona: Optional[Dict[str, Any]],
-    credential: AICredential,
-    spend: SpendCapture,
-    budget: float,
-    sink: Path,
-    run_id: Optional[int],
-) -> List[Dict[str, Any]]:
-    """Write each sampled comment again, on `model`, from the same post context."""
-    service = service_on(model, credential, spend, None)
-    results: List[Dict[str, Any]] = []
-    for index, row in enumerate(rows, start=1):
-        if spend.total_usd >= budget:
-            raise BudgetExceeded(f"budget reached before comment {index}/{len(rows)}")
-
-        before = spend.total_usd
-        started = time.time()
-        try:
-            answer = service.generate_smart_comment(
-                post_description=row["post_description"] or "",
-                username=row["post_author"] or row["target_username"] or "",
-                post_caption=row["post_caption"] or "",
-                language=row["language"] or "auto",
-                account_persona=persona,
-                platform="instagram",
-            ) or {}
-        except Exception as exc:  # noqa: BLE001
-            answer = {"error": str(exc)}
-
-        record = {
-            "target": row["target_username"],
-            "model": model,
-            "persona": bool(persona),
-            "usd": round(spend.total_usd - before, 6),
-            "seconds": round(time.time() - started, 2),
-            "caption": (row["post_caption"] or "")[:300],
-            "original": row["comment_text"],
-            "original_model": row["ai_model"],
-            "candidate": answer.get("comment") or answer.get("text") or answer.get("error") or "",
-        }
-        results.append(record)
-        append_jsonl(sink, record)
-        AIBenchmark.record(
-            run_id=run_id, task="comment", case_ref=row["target_username"] or "", model=model,
-            served_model=answer.get("model"), cost_usd=record["usd"], seconds=record["seconds"],
-            baseline={"comment": record["original"], "model": record["original_model"], "caption": record["caption"]},
-            candidate={"comment": record["candidate"], "persona": record["persona"]},
-        )
-        print(f"  [{model}] {index}/{len(rows)} @{row['target_username']} · ${spend.total_usd:.4f}", flush=True)
-    return results
-
-
-def estimate(
-    profile_models: List[str],
-    comment_models: List[str],
-    profiles: int,
-    comments: int,
-    prices: Dict[str, Dict[str, float]],
-) -> None:
-    """What this would cost, per model, before a single call is made.
-
-    The two lists are counted SEPARATELY: a model asked only for comments must not be billed for
-    fifty profiles it will never see. Getting that wrong overstates the estimate by two thirds —
-    on the one script whose entire purpose is to answer "what is this going to cost me".
-    """
+def estimate(profile_models: List[str], profiles: int, prices: Dict[str, Dict[str, float]]) -> None:
+    """What this would cost, per model, before a single call is made."""
     print(f"\nDry run — nothing was called, nothing was spent.\n")
-    print(f"{'model':<38} {'profiles':>10} {'comments':>10} {'total':>10}")
-    print("-" * 70)
+    print(f"{'model':<38} {'profiles':>10}")
+    print("-" * 50)
     grand = 0.0
-    for model in dict.fromkeys(profile_models + comment_models):
+    for model in profile_models:
         price = prices.get(model)
         if price:
             ratio_in = price["in"] / REFERENCE_MODEL_IN_PER_M
@@ -508,13 +425,12 @@ def estimate(
             ratio = (ratio_in * 0.6) + (ratio_out * 0.4)  # the measured input/output split
         else:
             ratio = 1.0
-        p = profiles * REFERENCE_PROFILE_USD * ratio if model in profile_models else 0.0
-        c = comments * REFERENCE_COMMENT_USD * ratio if model in comment_models else 0.0
-        grand += p + c
+        p = profiles * REFERENCE_PROFILE_USD * ratio
+        grand += p
         suffix = "" if price else "   (price unknown — counted at the reference rate)"
-        print(f"{model:<38} {p:>9.3f}$ {c:>9.3f}$ {p + c:>9.3f}${suffix}")
-    print("-" * 70)
-    print(f"{'TOTAL':<38} {'':>10} {'':>10} {grand:>9.3f}$")
+        print(f"{model:<38} {p:>9.3f}${suffix}")
+    print("-" * 50)
+    print(f"{'TOTAL':<38} {grand:>9.3f}$")
     print("\nRe-run with --run and a --budget to execute.\n")
 
 
@@ -555,31 +471,25 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="taktik-data.db (read-only)")
     parser.add_argument("--profiles", type=int, default=50, help="profiles to replay per model")
-    parser.add_argument("--comments", type=int, default=50, help="comments to replay per model")
     parser.add_argument("--provider", choices=AI_PROVIDERS, default=PROVIDER_OPENROUTER,
                         help="who serves the models: OpenRouter (its ids) or Anthropic (Claude, Anthropic's ids)")
     parser.add_argument("--models", required=True, help="comma-separated model ids, as the provider names them")
-    parser.add_argument("--comment-models", default="", help="different model list for comments")
     parser.add_argument("--taxonomy", type=Path, help="premium niche taxonomy JSON (front-owned)")
     parser.add_argument("--out", type=Path, default=Path("eval-out"), help="where results are written")
     parser.add_argument("--seed", type=int, default=20260822, help="sampling seed — same seed, same sample")
     parser.add_argument("--note", default="", help="why this run exists — shown in the app")
-    parser.add_argument("--persona-account", default="",
-                        help="username of OUR account whose voice the comments must be written in")
     parser.add_argument("--budget", type=float, default=1.0, help="hard ceiling in USD")
     parser.add_argument("--run", action="store_true", help="actually call the models")
     args = parser.parse_args()
 
     models = [m.strip() for m in args.models.split(",") if m.strip()]
-    comment_models = [m.strip() for m in args.comment_models.split(",") if m.strip()] or models
 
     if not args.db.exists():
         print(f"Database not found: {args.db}")
         return 1
 
     if not args.run:
-        every = list(dict.fromkeys(models + comment_models))
-        estimate(models, comment_models, args.profiles, args.comments, prices_for(args.provider, every))
+        estimate(models, args.profiles, prices_for(args.provider, models))
         return 0
 
     key_env = KEY_ENV[args.provider]
@@ -597,46 +507,32 @@ def main() -> int:
 
     conn = connect(args.db)
     profile_rows = sample_profiles(conn, args.profiles, args.seed) if args.profiles else []
-    comment_rows = sample_comments(conn, args.comments, args.seed) if args.comments else []
-    persona = load_persona(conn, args.persona_account) if comment_rows else None
     conn.close()
     niches = sorted({row["niche_slug"] for row in profile_rows})
-    print(f"Sample: {len(profile_rows)} profiles across {len(niches)} niches, "
-          f"{len(comment_rows)} comments (seed {args.seed})")
+    print(f"Sample: {len(profile_rows)} profiles across {len(niches)} niches (seed {args.seed})")
     print(f"  niches: {', '.join(niches)}")
     with_bio = sum(1 for row in profile_rows if (row["biography"] if "biography" in row.keys() else None))
     print(f"  context: {with_bio}/{len(profile_rows)} profiles replayed with their bio, as production sends it")
-
-    if comment_rows:
-        if persona:
-            print(f"  persona: @{args.persona_account} — comments replayed in that account's voice")
-        else:
-            print("  persona: NONE — comments replayed generic. Pass --persona-account <username> "
-                  "to judge what actually goes out.")
 
     args.out.mkdir(parents=True, exist_ok=True)
     shots = write_screenshots(profile_rows, args.out / "screenshots")
 
     profiles_sink = args.out / "profiles.jsonl"
-    comments_sink = args.out / "comments.jsonl"
-    # A fresh run starts fresh files; every result then lands as it is produced.
-    for sink in (profiles_sink, comments_sink):
-        if sink.exists():
-            sink.unlink()
+    # A fresh run starts a fresh file; every result then lands as it is produced.
+    if profiles_sink.exists():
+        profiles_sink.unlink()
 
     # The run is opened BEFORE the first call: a benchmark interrupted half-way is then visible
     # in the app as an unfinished run carrying what it did pay for, not as nothing at all.
     run_id = AIBenchmark.start_run(
         seed=args.seed,
-        sample_size=max(len(profile_rows), len(comment_rows)),
+        sample_size=len(profile_rows),
         budget_usd=args.budget,
         config={
-            "tasks": [t for t, rows_ in (("profile", profile_rows), ("comment", comment_rows)) if rows_],
+            "tasks": ["profile"] if profile_rows else [],
             "provider": args.provider,
-            "models": {"profile": models if profile_rows else [], "comment": comment_models if comment_rows else []},
+            "models": {"profile": models if profile_rows else []},
             "profiles": len(profile_rows),
-            "comments": len(comment_rows),
-            "persona_account": args.persona_account or None,
             "taxonomy_categories": len(taxonomy) if taxonomy else 0,
         },
         note=args.note or None,
@@ -646,7 +542,6 @@ def main() -> int:
 
     spend = SpendCapture()
     profile_results: List[Dict[str, Any]] = []
-    comment_results: List[Dict[str, Any]] = []
     stopped = None
 
     try:
@@ -654,11 +549,6 @@ def main() -> int:
             print(f"\n== profiles · {model} ==")
             profile_results.extend(
                 replay_profiles(model, profile_rows, shots, taxonomy, credential, spend, args.budget, profiles_sink, run_id)
-            )
-        for model in comment_models:
-            print(f"\n== comments · {model} ==")
-            comment_results.extend(
-                replay_comments(model, comment_rows, persona, credential, spend, args.budget, comments_sink, run_id)
             )
     except BudgetExceeded as exc:
         stopped = str(exc)
@@ -692,8 +582,7 @@ def main() -> int:
           f"({', '.join(f'{k} ${v:.4f}' for k, v in sorted(spend.by_kind.items()))})")
     if stopped:
         print(f"Incomplete: {stopped}")
-    print(f"Results: {profiles_sink} · {comments_sink}")
-    print("Comments are NOT scored — read them side by side, that call is yours.")
+    print(f"Results: {profiles_sink}")
     return 0
 
 
