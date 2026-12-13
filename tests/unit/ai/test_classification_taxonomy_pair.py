@@ -224,3 +224,17 @@ def test_without_a_taxonomy_the_prompt_still_invites_a_free_label(shot):
     _classify(provider, shot, taxonomy=None)
 
     assert AIService._FREE_LABEL_EXAMPLES in _system_text(provider.sent[0])
+
+
+@pytest.mark.parametrize("taxonomy", [TAXONOMY, None], ids=["taxonomy", "standalone"])
+def test_a_readable_activity_wins_over_the_personal_life_catch_all_in_the_cached_prompt(shot, taxonomy):
+    """Qwen 4 put 828 profiles of 5 000 in the personal-life catch-all against 474 for Particle-1, many
+    of them with a trade or a practice readable on the screenshot. The prompt says which wins, in the
+    cached prefix (the same for every call), and names no sub-niche of the app's taxonomy."""
+    provider = _ScriptedProvider(_answer("visual_media", "Portrait Photography"))
+
+    _classify(provider, shot, taxonomy=taxonomy)
+
+    cached = provider.sent[0].messages[0]["content"][0]["text"]
+    assert "even when the account looks personal" in cached
+    assert "Personal Blog & Daily Life" not in cached

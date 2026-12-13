@@ -1505,6 +1505,14 @@ class AIService(CommentGenerationMixin):
             "Choose niche_category from the keys below, then choose niche from that category's sub-niches:\n"
             + niche_map + "\n"
             + sub_niche_rule +
+            # Qwen 4 put 828 profiles of 5 000 in the personal-life catch-all against 474 for
+            # Particle-1, many with a trade or a practice readable on the screenshot (photography,
+            # cars, fashion, art). The prompt says which wins; it names no sub-niche of the app's
+            # taxonomy, so it holds with or without one.
+            "A personal-life sub-niche (personal blog, daily life) is only for a private person whose "
+            "name, bio, category and posts show no trade, practice or recurring subject. When they show "
+            "one (a job, a sport practised, photography, cars, fashion, art, music, cooking, a business, "
+            "children, a pet), choose the sub-niche of that activity, even when the account looks personal.\n"
             "Extract all cities explicitly mentioned in the bio (e.g. 'Paris - Metz' → both cities). Use empty array if none.\n"
             "If the person has a clear professional trade (Actor, Director, Screenwriter, Photographer, Chef, Coach, Tattoo Artist, Musician, Model, etc.), set profession to that trade in the profile language. "
             "Set profession_tags to up to 3 subcategory tags (e.g. ['UGC', 'short film', 'coaching'] for an actor). "
