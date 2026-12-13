@@ -68,9 +68,13 @@ class InstagramIpcMixin:
         """Send unfollow event."""
         self.send("unfollow_event", username=username, success=success)
 
-    def profile_visit(self, username: str, followers: int = None, is_private: bool = False) -> None:
-        """Send profile visit event."""
-        self.send("instagram_profile_visit", username=username, followers=followers, is_private=is_private)
+    def profile_visit(self, username: str, followers: int = None, is_private: bool = False,
+                      source: dict = None) -> None:
+        """Send profile visit event; `source` (kind and value) only when the run works sources."""
+        data = {"username": username, "followers": followers, "is_private": is_private}
+        if source:
+            data["source"] = source
+        self.send("instagram_profile_visit", **data)
 
     def scraping_profile_visit(self, username: str, biography: str = None,
                                followers_count: int = None, following_count: int = None,

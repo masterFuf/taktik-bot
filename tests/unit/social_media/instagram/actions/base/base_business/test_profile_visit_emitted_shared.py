@@ -75,7 +75,7 @@ def captured_visits(monkeypatch):
     monkeypatch.setattr(
         profile_processing.IPCEmitter,
         'emit_profile_visit',
-        staticmethod(lambda username: calls.append(username)),
+        staticmethod(lambda username, source=None: calls.append(username)),
     )
     return calls
 

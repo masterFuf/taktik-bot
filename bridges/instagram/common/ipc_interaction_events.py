@@ -12,9 +12,10 @@ def send_instagram_action(action: str, username: str, details: dict = None):
     _ipc.instagram_action(action, username, details)
 
 
-def send_instagram_profile_visit(username: str, followers: int = None, is_private: bool = False):
-    """Send profile visit event to desktop app."""
-    _ipc.profile_visit(username, followers, is_private)
+def send_instagram_profile_visit(username: str, followers: int = None, is_private: bool = False,
+                                 source: Optional[dict] = None):
+    """Send profile visit event to desktop app, with the source it came from when the run has one."""
+    _ipc.profile_visit(username, followers, is_private, source=source)
 
 
 def send_unfollow_event(username: str, success: bool = True):

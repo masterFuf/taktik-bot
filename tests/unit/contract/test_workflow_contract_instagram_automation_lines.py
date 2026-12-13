@@ -340,6 +340,7 @@ def _emitter_lines(monkeypatch, capsys) -> List[Dict[str, Any]]:
     InteractionEngineMixin._emit_story_event(engine, "a_profile", 3, 1, profile)
     InteractionEngineMixin._emit_follow_event(engine, "a_suggestion")
     IPCEmitter.emit_profile_visit("a_profile")
+    IPCEmitter.emit_profile_visit("a_fan", source={"kind": "target", "value": "a_target"})
     IPCEmitter.emit_profile_captured(username="a_profile", profile_data=profile,
                                      profile_pic_base64="data:image/jpeg;base64,AAAA")
     IPCEmitter.emit_profile_captured(username="a_private", profile_data={**profile, "full_name": None})
@@ -415,6 +416,10 @@ def test_what_a_run_does_on_a_profile_prints_declared_lines(monkeypatch, capsys)
     lines = _emitter_lines(monkeypatch, capsys)
 
     assert not line_problems(lines), line_problems(lines)
+    # The source of a profile reaches the app: it keeps one contact per source from it.
+    visits = {line["username"]: line for line in lines if line["type"] == "instagram_profile_visit"}
+    assert visits["a_fan"]["source"] == {"kind": "target", "value": "a_target"}
+    assert "source" not in visits["a_profile"]
 
 
 # ------------------------------------------------------------------------------------ coverage

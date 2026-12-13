@@ -37,7 +37,8 @@ def _patch_instagram_ipc_emitter(ipc, heartbeat: Callable[[str], None]) -> None:
             heartbeat(f"like {likes_count}x @{username}")
 
         @staticmethod
-        def emit_profile_visit(username):
+        def emit_profile_visit(username, source=None):
+            # The source of the profile is the app's record of a run's contacts, not the Lab's.
             ipc.send("action_event", action="profile_visit", username=username, success=True, data={})
             heartbeat(f"visit @{username}")
 
