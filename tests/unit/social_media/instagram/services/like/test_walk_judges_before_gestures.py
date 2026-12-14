@@ -208,3 +208,21 @@ def test_a_judgement_longer_than_the_glance_adds_no_wait(monkeypatch):
 def test_the_profile_s_skip_stage_names_are_the_contract_s():
     assert ADULT(None, "x").skip_stage == COMMENT_SKIP_POST_ADULT
     assert OTHER(None, "x").skip_stage == COMMENT_SKIP_POST_DECLINED
+
+
+def test_an_unmeasured_ai_leaves_the_walk_its_custom_comment_without_a_call(monkeypatch):
+    """The AI on, its comments off, comment models nobody measured at the provider: no judge is exposed, and
+    the walk plays its planned comment (a custom one) as without the AI, asking no model."""
+    import taktik.core.social_media.instagram.workflows.common.ai_hooks as ai_hooks
+    from unit.ai_comment_models import two_locks
+
+    ai, models = two_locks(provider="anthropic")
+    ai_hooks.install_instagram_ai_hooks(ai=ai, ai_config={"smartComments": False}, device=object(),
+                                        language="fr", log=lambda *_a: None)
+    walk = _Walk(monkeypatch, None)
+
+    stats = walk.run(max_likes=1)
+
+    assert walk.played[0] == (0, ("like", "comment"), None), walk.played
+    assert stats["posts_commented"] == 1
+    assert models.calls == []

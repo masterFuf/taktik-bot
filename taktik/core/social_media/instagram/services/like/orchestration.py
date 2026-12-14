@@ -51,9 +51,9 @@ class FramedLike(Enum):
 class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
 
     #: Reads and judges the framed post before any gesture on it: set by the AI hooks
-    #: (`install_instagram_ai_hooks`) once the run's AI is on, its comments on or off, called with the walk
-    #: (or the Feed) and the post's author; never raises. None without the AI: the walk likes and comments
-    #: as it does without AI, the Feed gives no gesture.
+    #: (`install_instagram_ai_hooks`) once the run's AI is on and can judge (its comment models measured), its
+    #: comments on or off, called with the walk (or the Feed) and the post's author; never raises. None
+    #: otherwise: the walk likes and comments as it does without AI, the Feed gives no gesture.
     judge_post_before_comment: Optional[Callable[[Any, str], PreparedComment]] = None
 
     def __init__(self, device, session_manager=None, automation=None):
@@ -345,8 +345,8 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
 
                 # A human glances at each post the first time they reach it, whatever brought it
                 # on screen (grid entry, vertical advance, reopen after a Reel). The deliberate
-                # description read is an engagement step (engagement_sequence). When the AI writes the
-                # comment planned on this post, it judges the post during that glance, before any gesture.
+                # description read is an engagement step (engagement_sequence). When the run's AI can judge,
+                # it judges a post where a comment is planned during that glance, before any gesture.
                 comment_planned = should_comment and posts_commented < max_comments and comment_attempts < 3
                 prepared = None
                 judge = self.judge_post_before_comment

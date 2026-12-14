@@ -1160,3 +1160,44 @@ def test_without_an_ai_service_no_judge_is_installed(monkeypatch):
                                language="fr", log=lambda level, message: logs.append((level, message)))
 
     assert LikeOrchestration.judge_post_before_comment is None
+    assert [message for level, message in logs if level == "warning"] == [], "a judge was tried without an AI"
+
+
+# --- A judge that cannot judge is not exposed ---
+# Comment models nobody measured at the provider: the judge would refuse every post (`models_unmeasured`).
+# It is then not exposed to the walk nor to the Feed: a profile's posts get their custom comments as without
+# the AI, and the Feed refuses to start. The AI comment hook keeps it in hand and says why it writes nothing.
+
+
+def test_an_unmeasured_judge_is_not_exposed_and_the_custom_comments_stay(monkeypatch):
+    from unit.ai_comment_models import two_locks
+    from taktik.core.social_media.instagram.services.like.orchestration import LikeOrchestration
+
+    captured = {}
+    ai, models = two_locks(provider="anthropic")
+    action_cls = _install_comment_hook(monkeypatch, ai, captured, ai_config={**FRENCH_ACCOUNT, "smartComments": False})
+
+    assert LikeOrchestration.judge_post_before_comment is None, "a judge that refuses every post was exposed"
+    action_cls.comment_on_post(_post("jane_doe Tournage du clip hier soir à Lyon"), username="jane_doe",
+                               custom_comments=["Superbe photo"])
+
+    assert captured["posted"]["custom_comments"] == ["Superbe photo"]
+    assert models.calls == [], "a decision was asked"
+
+
+def test_unmeasured_ai_comments_write_nothing_and_never_fall_back_on_the_custom_ones(monkeypatch):
+    from unit.ai_comment_models import two_locks
+    from taktik.core.social_media.instagram.services.like.orchestration import LikeOrchestration
+
+    captured = {}
+    ai, models = two_locks(provider="anthropic")
+    action_cls = _install_comment_hook(monkeypatch, ai, captured)
+
+    assert LikeOrchestration.judge_post_before_comment is None
+    result = action_cls.comment_on_post(_post("jane_doe Tournage du clip hier soir à Lyon"), username="jane_doe",
+                                        custom_comments=["Superbe photo"])
+
+    assert result["skipped"] is True
+    assert captured["skips"] == ["models_unmeasured"]
+    assert "posted" not in captured, "a custom comment stood in for the AI's"
+    assert models.calls == []

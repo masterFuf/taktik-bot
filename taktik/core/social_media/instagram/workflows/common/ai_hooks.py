@@ -401,7 +401,13 @@ def _install_post_judge(*, ai: Any, ai_config: Mapping[str, Any], device: Any, l
                         log: LogCallback) -> Callable[[Any, str], PreparedComment]:
     """The run's AI judges a post before any gesture on it (`LikeOrchestration.judge_post_before_comment`):
     the Feed before its like, the walk of a profile's posts before a planned comment, AI written or the
-    operator's. Installed with the AI, its comments on or off; returns the judge."""
+    operator's. Exposed with the AI, its comments on or off, once its comment models are measured at the
+    provider; returns the judge, exposed or not, for the AI comment hook.
+
+    A judge whose models nobody measured would refuse every post (`models_unmeasured`): exposed, it would
+    take the operator's custom comments away from a profile's posts. It stays out of the walk and the Feed
+    (the walk comments as without the AI, the launch refuses a Feed that likes), and only the AI comment hook
+    calls it, to say why it writes nothing."""
     from taktik.core.social_media.instagram.services.like.orchestration import LikeOrchestration
 
     def judge(host: Any, username: str) -> PreparedComment:
@@ -417,10 +423,11 @@ def _install_post_judge(*, ai: Any, ai_config: Mapping[str, Any], device: Any, l
             return PreparedComment(username=username or "", skip_stage=COMMENT_SKIP_DECISION_FAILED,
                                    skip_reason=reason)
 
-    LikeOrchestration.judge_post_before_comment = staticmethod(judge)
     if not ai.comment_models_measured:
-        log("warning", f"AI judge: the comment models are not measured at {ai.provider}, no post will be judged "
-                       "on this run (no like or comment on a feed post, no comment on a profile's posts)")
+        log("warning", f"AI judge: the comment models are not measured at {ai.provider}, no post is judged on "
+                       "this run (a profile's posts keep their custom comments, no comment is written by AI)")
+        return judge
+    LikeOrchestration.judge_post_before_comment = staticmethod(judge)
     log("info", "AI post judge installed: a post is judged before any like or comment planned on it")
     return judge
 
@@ -475,8 +482,8 @@ def _install_comment_hooks(*, ai: Any, ai_config: Mapping[str, Any], language: s
 def _install_judge_and_comment_hooks(*, ai: Any, ai_config: Mapping[str, Any], device: Any, language: str,
                                      log: LogCallback) -> None:
     """One judge, installed with the AI: the Feed likes and the walk comments only a post it kept, the AI
-    comments on or off. Without an AI service (the decision mode alone) there is none. The AI writes the
-    comments only when `smartComments` asks it, on that same judge."""
+    comments on or off, once it can judge (`_install_post_judge`). Without an AI service (the decision mode
+    alone) there is none. The AI writes the comments only when `smartComments` asks it, on that same judge."""
     judge = None
     if ai is not None:
         try:

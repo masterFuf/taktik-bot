@@ -309,3 +309,21 @@ def test_ai_on_comments_off_and_a_comment_share_at_0_gives_no_comment_at_all(car
     assert stats["likes_made"] == 2
     assert [gesture for gesture in feed.gestures if gesture[0] == "comment"] == []
     assert stats["comments_made"] == 0
+
+
+def test_an_unmeasured_judge_is_not_exposed_to_the_feed(cards, monkeypatch):
+    """Comment models nobody measured: the launch refuses the Feed (`FEED_NEEDS_AI`); a Feed reached anyway
+    finds no judge, gives no gesture and asks no model."""
+    import taktik.core.social_media.instagram.workflows.common.ai_hooks as ai_hooks
+    from unit.ai_comment_models import two_locks
+
+    ai, models = two_locks(provider="anthropic")
+    ai_hooks.install_instagram_ai_hooks(ai=ai, ai_config={"smartComments": True}, device=object(),
+                                        language="fr", log=lambda *_a: None)
+    feed = _feed(["ned", "ned", "ned"])
+
+    assert feed._judge_feed_post("ned") is None
+    stats = feed.interact_with_feed(_run(comment_percentage=100, max_interactions=2, max_posts_to_check=2))
+
+    assert feed.gestures == [] and models.calls == []
+    assert stats["posts_unjudged"] == 2 and stats.get("posts_judged", 0) == 0
