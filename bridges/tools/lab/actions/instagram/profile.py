@@ -12,6 +12,7 @@ from taktik.core.social_media.instagram.actions.atomic.navigation.profile_grid i
     read_posts_grid,
     show_profile_posts_grid,
 )
+from taktik.core.social_media.instagram.services.like.grid_look import look_at_profile_grid
 
 
 @action("profile.click_follow")
@@ -270,6 +271,38 @@ def prescroll_grid(a, p):
             "message": f"{gone}/{screens} screen(s) down: {shown}",
             "details": {"screens_asked": screens, "screens_gone": gone, "positions": positions,
                         "loading_more": bool(view.loading_more) if view is not None else None}}
+
+
+@action("profile.look_at_grid")
+def look_at_grid(a, p):
+    """The look of the mode where the AI decides, at the grid of the profile on screen
+    (`look_at_profile_grid`): the full rows cut out of one capture, one call to the vision model,
+    one rating per post (what it shows, its sensitivity, whether it fits the account), each one tied
+    to its grid position read in the screen's tree. At most one scroll of the grid, no tap.
+
+    Params: niche, product, objective (the account that looks; niche alone is enough), username
+    (the profile, for the log), language (the language of the answer, default en). Needs the AI key
+    of the app: without it, nothing is sent and the action says so. Be on a profile."""
+    if a.ai is None:
+        return {"success": False,
+                "message": "no AI service in this Lab session: the app sent no usable AI key, nothing was sent"}
+    persona = {"niche": p.get("niche"), "productService": p.get("product"), "objective": p.get("objective")}
+    author = (p.get("username") or "").strip().lstrip("@")
+    grid = look_at_profile_grid(a.like, a.ai,
+                                account_persona={key: value for key, value in persona.items() if value},
+                                app_language=p.get("language") or "en", author=author)
+    details = grid.details()
+    look = grid.look
+    if not look.available:
+        return {"success": False, "message": f"no look ({look.unavailable}): {look.reason}", "details": details}
+    positions = [cell["position"] for cell in details["cells"]]
+    rated = sum(1 for cell in details["cells"] if cell["rated"])
+    cost = f"{look.cost_usd:.6f} $" if look.cost_usd is not None else "cost unknown"
+    verdict = " The profile is adult: leave it." if look.leave_profile else ""
+    return {"success": True,
+            "message": (f"positions {positions}: {rated}/{len(positions)} rated, "
+                        f"{details['item_edge_px']} px per post, {cost}, {look.duration_ms} ms.{verdict}"),
+            "details": details}
 
 
 @action("profile.ensure_header_actions")

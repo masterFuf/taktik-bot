@@ -6,7 +6,7 @@ import traceback
 
 from loguru import logger
 
-from bridges.tools.lab.action_test.action_bundle import attach_device_id
+from bridges.tools.lab.action_test.action_bundle import attach_ai_service, attach_device_id
 from bridges.tools.lab.action_test.language import LabLanguage
 from bridges.tools.lab.action_test.runner import (
     _detect_and_optimize_selectors,
@@ -97,6 +97,7 @@ def run_action_session_bridge(config: dict) -> None:
         device_facade = create_device_facade(device_manager.device)
         bundle = build_action_bundle(device_facade)
         attach_device_id(bundle, device_id)
+        attach_ai_service(bundle, config.get("ai"))
         # The session usually opens with the app closed: the language is detected once the app is
         # on screen (after `app.launch`, or before the first action that finds it there).
         language = LabLanguage(platform, device_facade, _detect_and_optimize_selectors, override=language_override)

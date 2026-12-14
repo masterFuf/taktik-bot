@@ -8,6 +8,13 @@ comment logic, so it belongs to neither.
 
 PLATFORM_LABELS = {"instagram": "Instagram", "tiktok": "TikTok"}
 
+# A language code as a prompt names it to a model ("write in French"), for the languages the app speaks
+# and the accounts comment in. A code missing here is shown as it is.
+LANGUAGE_NAMES = {
+    'fr': 'French', 'en': 'English', 'es': 'Spanish', 'pt': 'Portuguese',
+    'it': 'Italian', 'de': 'German', 'nl': 'Dutch', 'ar': 'Arabic',
+}
+
 
 def platform_label(platform: str) -> str:
     return PLATFORM_LABELS.get((platform or "instagram").lower(), (platform or "Instagram").title())
@@ -34,4 +41,4 @@ def cacheable_system(stable: str, variable: str = "") -> list:
         blocks.append({"type": "text", "text": variable})
     return blocks
 
-__all__ = ["platform_label", "PLATFORM_LABELS", "cacheable_system"]
+__all__ = ["LANGUAGE_NAMES", "platform_label", "PLATFORM_LABELS", "cacheable_system"]

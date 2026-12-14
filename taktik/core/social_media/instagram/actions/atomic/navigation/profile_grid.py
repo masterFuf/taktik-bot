@@ -21,7 +21,8 @@ from loguru import logger
 
 from taktik.core.shared.behavior.grid_entry import GRID_COLUMNS
 from taktik.core.shared.device.facade import as_device_facade
-from taktik.core.shared.device.snapshot import ScreenSnapshot, SnapshotUnavailable
+from taktik.core.shared.device.snapshot import ScreenSnapshot, SnapshotNode, SnapshotUnavailable
+from taktik.core.shared.device.ui_dump import parse_bounds
 
 from taktik.core.social_media.instagram.actions.base.device.facade import DeviceFacade
 from taktik.core.social_media.instagram.ui.selectors.shell.screen_state import DETECTION_SELECTORS
@@ -101,13 +102,66 @@ def show_profile_posts_grid(device, settle_s: float = GRID_SETTLE_S) -> ProfileP
                             photo=after)
 
 
-def grid_position_of(content_desc: Optional[str]) -> Optional[int]:
-    """The position of a grid cell among the profile's posts (1 = the first), from its description;
-    None when the description names no row and column."""
+def grid_row_column_of(content_desc: Optional[str]) -> Optional[Tuple[int, int]]:
+    """The row and the column of a grid cell (1, 1 = the top left), from its description; None when
+    the description names no row and column."""
     match = _GRID_POSITION_RE.search(content_desc or "")
     if match is None:
         return None
-    return (int(match.group(1)) - 1) * GRID_COLUMNS + int(match.group(2))
+    return int(match.group(1)), int(match.group(2))
+
+
+def grid_position_of(content_desc: Optional[str]) -> Optional[int]:
+    """The position of a grid cell among the profile's posts (1 = the first), from its description;
+    None when the description names no row and column."""
+    row_column = grid_row_column_of(content_desc)
+    if row_column is None:
+        return None
+    row, column = row_column
+    return (row - 1) * GRID_COLUMNS + column
+
+
+@dataclass(frozen=True)
+class GridCell:
+    """One thumbnail of the posts grid, as a photo of the screen shows it."""
+
+    #: Its row and column in the profile's grid, and its position among the posts (1 = the first).
+    row: int
+    column: int
+    position: int
+    #: Its bounds on the screen, cut by the edge of the grid's list when the cell is partly shown.
+    bounds: Tuple[int, int, int, int]
+    #: The whole thumbnail is on screen: its bounds touch neither the top nor the bottom of the list
+    #: that scrolls it (the nearest scrollable node holding it), where a cell partly shown is cut.
+    fully_shown: bool
+
+
+def posts_grid_cells(photo: ScreenSnapshot) -> Tuple[GridCell, ...]:
+    """The thumbnails a photo shows, with their row, column, position and bounds, in the order of the
+    screen. A thumbnail whose description names no row and column, or that has no bounds, is left out."""
+    cells = []
+    for element in photo.elements(DETECTION_SELECTORS.post_thumbnail_selectors[0]):
+        node = SnapshotNode.from_element(element)
+        row_column = grid_row_column_of(node.content_desc)
+        if row_column is None or node.bounds is None:
+            continue
+        row, column = row_column
+        cells.append(GridCell(row=row, column=column, position=(row - 1) * GRID_COLUMNS + column,
+                              bounds=node.bounds, fully_shown=_inside_its_list(element.elem, node.bounds)))
+    return tuple(cells)
+
+
+def _inside_its_list(cell, bounds: Tuple[int, int, int, int]) -> bool:
+    """Whether `bounds` lie inside the list that scrolls the cell, its top and bottom edges excluded:
+    uiautomator gives a cell partly shown the bounds of its visible part, which end on that edge."""
+    holder = cell.getparent()
+    while holder is not None and holder.get("scrollable") != "true":
+        holder = holder.getparent()
+    viewport = parse_bounds(holder.get("bounds", "")) if holder is not None else None
+    if viewport is None:
+        return False
+    left, top, right, bottom = bounds
+    return viewport[0] <= left and right <= viewport[2] and viewport[1] < top and bottom < viewport[3]
 
 
 @dataclass(frozen=True)
@@ -126,9 +180,7 @@ class PostsGridView:
 
 def posts_grid_view(photo: ScreenSnapshot) -> PostsGridView:
     """The thumbnails a photo shows, by their position, and whether the grid is loading more."""
-    cells = photo.find(DETECTION_SELECTORS.post_thumbnail_selectors[0])
-    positions = tuple(position for position in (grid_position_of(cell.content_desc) for cell in cells)
-                      if position is not None)
+    positions = tuple(cell.position for cell in posts_grid_cells(photo))
     return PostsGridView(positions=positions, loading_more=photo.exists(DETECTION_SELECTORS.load_more_row))
 
 
@@ -172,9 +224,12 @@ def _grid_content_shown(photo: ScreenSnapshot) -> bool:
 __all__ = [
     "GRID_LOAD_MORE_S",
     "GRID_SETTLE_S",
+    "GridCell",
     "PostsGridView",
     "ProfilePostsGrid",
     "grid_position_of",
+    "grid_row_column_of",
+    "posts_grid_cells",
     "posts_grid_view",
     "read_posts_grid",
     "show_profile_posts_grid",

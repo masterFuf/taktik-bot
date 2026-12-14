@@ -40,6 +40,15 @@ COMMENT_WRITING_TEMPERATURE = 0.9
 # none of its 19 answers behind the first lock cut.
 COMMENT_WRITING_MAX_TOKENS = 2500
 
+# The look (`ai/look.py`): a model that SEES a picture of several items (the posts of a profile's grid)
+# and rates each one, in one call. Benched on 2026-12-13 on the grids of 76 real profiles (465 cells read
+# by hand): at about 120 px a cell, 85.6 % of the cells read right; the same pictures cropped on the grid
+# and enlarged twice (about 256 px a cell), 95.5 %. 74 u$ a call (1 100 tokens in, 310 out), 3.6 s,
+# served by Darkbloom on every call. The same model as the comment decision, so the same pin.
+MODEL_LOOK = "qwen/qwen4-35b-a3b"
+LOOK_TEMPERATURE = 0.2
+LOOK_MAX_TOKENS = 900
+
 # Waits before retrying a transient failure: two, growing, then give up. A third would only
 # hold a run on an upstream that is saturated for longer than a burst.
 RATE_LIMIT_BACKOFF_SECONDS = (2.0, 6.0)
@@ -68,7 +77,8 @@ PROVIDER_PREFERENCE = {
 # call to the task's fallback model (below), never to an unmeasured backend. Qwen 4 on its 5 000
 # profiles: Darkbloom (int4) served 4 983 calls, Chutes (fp4) 17. The comment decision is the same model
 # (MODEL_COMMENT_DECISION) and takes this pin with it: its own bench was served by Darkbloom on 270 calls
-# of 272 and Chutes on 2. One entry per model, so a model never has two pins.
+# of 272 and Chutes on 2. The look (MODEL_LOOK) is that model too: Darkbloom served its 322 bench calls. One entry
+# per model, so a model never has two pins.
 PROVIDER_PREFERENCE_BY_MODEL = {
     MODEL_CLASSIFICATION: {"order": ["darkbloom", "chutes"], "allow_fallbacks": False},
 }
@@ -90,7 +100,9 @@ TASK_CLASSIFICATION = "classification"      # classify a profile from its screen
 TASK_ANALYSIS = "analysis"                  # describe a post
 TASK_COMMENT_DECISION = "comment_decision"  # decide whether to comment a post, seeing it
 TASK_COMMENT_WRITING = "comment_writing"    # write that comment, seeing the post
-AI_TASKS = (TASK_GENERATION, TASK_CLASSIFICATION, TASK_ANALYSIS, TASK_COMMENT_DECISION, TASK_COMMENT_WRITING)
+TASK_LOOK = "look"                          # rate the items a picture shows, seeing them
+AI_TASKS = (TASK_GENERATION, TASK_CLASSIFICATION, TASK_ANALYSIS, TASK_COMMENT_DECISION, TASK_COMMENT_WRITING,
+            TASK_LOOK)
 
 # How a model stands for a task: benched by TAKTIK on real profiles, posts or comments, or put
 # there by TAKTIK without a bench yet (the desktop shows it as proposed, not yet measured).
@@ -107,6 +119,7 @@ MODELS_BY_TASK = {
     TASK_ANALYSIS: {PROVIDER_OPENROUTER: MODEL_ANALYSIS, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
     TASK_COMMENT_DECISION: {PROVIDER_OPENROUTER: MODEL_COMMENT_DECISION, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
     TASK_COMMENT_WRITING: {PROVIDER_OPENROUTER: MODEL_COMMENT_WRITING, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
+    TASK_LOOK: {PROVIDER_OPENROUTER: MODEL_LOOK, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
 }
 MODEL_STATUS_BY_TASK = {
     TASK_GENERATION: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
@@ -114,12 +127,15 @@ MODEL_STATUS_BY_TASK = {
     TASK_ANALYSIS: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
     TASK_COMMENT_DECISION: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
     TASK_COMMENT_WRITING: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
+    TASK_LOOK: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
 }
 
-# The tasks that run on a model measured for them or not at all: a comment published under somebody's post is
-# decided and written by models TAKTIK benched for it. At a provider where they are only proposed (Anthropic
-# today), the AI writes no comment and the run says why.
-MEASURED_MODEL_REQUIRED_TASKS = (TASK_COMMENT_DECISION, TASK_COMMENT_WRITING)
+# The tasks of a comment published under somebody's post: decided and written by models TAKTIK benched for it.
+# At a provider where they are only proposed (Anthropic today), the AI writes no comment and the run says why.
+COMMENT_TASKS = (TASK_COMMENT_DECISION, TASK_COMMENT_WRITING)
+# The tasks that run on a model measured for them or not at all: the comment's, and the look, whose ratings say
+# which posts the account may touch. A task here never has a fallback model.
+MEASURED_MODEL_REQUIRED_TASKS = COMMENT_TASKS + (TASK_LOOK,)
 
 # The model a task falls back on when its own did not respond, by task and by provider. A task or
 # a provider absent here never moves: one model failing its call must not change what writes to a

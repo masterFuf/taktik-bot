@@ -93,3 +93,59 @@ def test_the_entry_keeps_the_session_grid_memory_unless_asked():
     open_entry_post(SimpleNamespace(like=like), {})
 
     assert memory_at_entry == [[_grid_key(2), _grid_key(1)]]
+
+
+# ─── profile.look_at_grid: the Lab runs the look of production on the Lab's own bundle ─────────
+
+def _lab_bundle_on(phone):
+    from bridges.tools.lab.action_test.bundles.instagram import (
+        build_instagram_action_bundle,
+        create_instagram_device_facade,
+    )
+
+    return build_instagram_action_bundle(create_instagram_device_facade(phone))
+
+
+def test_the_grid_look_rates_the_posts_on_screen_by_their_grid_positions(tmp_path, monkeypatch):
+    import taktik.core.shared.vision.capture as capture_module
+    from bridges.tools.lab.actions.instagram.profile import look_at_grid
+    from unit.social_media.instagram.services.like.test_grid_look_reads_positions_in_the_tree import (
+        HEADER_FOLDED, NINE, _answer, _Phone, _service)
+
+    monkeypatch.setattr(capture_module.tempfile, "gettempdir", lambda: str(tmp_path))
+    bundle = _lab_bundle_on(_Phone([HEADER_FOLDED]))
+    bundle.ai, models = _service(_answer(*NINE))
+
+    result = look_at_grid(bundle, {"niche": "coiffure", "username": "@p", "language": "fr"})
+
+    assert result["success"] is True
+    assert [cell["position"] for cell in result["details"]["cells"]] == list(range(1, 10))
+    assert result["details"]["item_edge_px"] == 191
+    assert "Niche: coiffure" in models.calls[0]["user"]
+    assert "positions [1, 2, 3, 4, 5, 6, 7, 8, 9]: 9/9 rated, 191 px per post" in result["message"]
+
+
+def test_the_grid_look_without_an_ai_key_sends_nothing_and_says_so():
+    from bridges.tools.lab.actions.instagram.profile import look_at_grid
+    from unit.social_media.instagram.services.like.test_grid_look_reads_positions_in_the_tree import (
+        HEADER_FOLDED, _Phone)
+
+    phone = _Phone([HEADER_FOLDED])
+    result = look_at_grid(_lab_bundle_on(phone), {})
+
+    assert result["success"] is False and "no AI service" in result["message"]
+    assert phone.screenshots == 0
+
+
+def test_the_session_ai_comes_from_the_config_ai_block_and_a_refused_block_leaves_none():
+    from bridges.tools.lab.action_test.action_bundle import ActionBundle, attach_ai_service
+
+    bundle = ActionBundle()
+    attach_ai_service(bundle, {"enabled": True, "provider": "openrouter", "apiKey": "sk-or-v1-test"})
+    assert bundle.ai is not None and bundle.ai.look_model_measured is True
+
+    attach_ai_service(bundle, None)
+    assert bundle.ai is None
+
+    attach_ai_service(bundle, {"enabled": True, "provider": "nobody", "apiKey": "k"})
+    assert bundle.ai is None

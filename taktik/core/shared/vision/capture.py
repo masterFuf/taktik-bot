@@ -16,9 +16,17 @@ same way, and a black frame means the same thing everywhere.
 
 from __future__ import annotations
 
-from typing import Optional
+import os
+import tempfile
+from typing import TYPE_CHECKING, Optional, Tuple
 
 from loguru import logger
+
+if TYPE_CHECKING:  # PIL is imported where a picture is made, not when this module loads.
+    from PIL.Image import Image as PILImage
+
+# Where the pictures shown to a model are kept for the run (overwritten by the next of the same name).
+AI_PICTURES_FOLDER = "taktik_ai"
 
 # A real screen — even one with a dark theme — carries text, avatars and icons, so its brightest
 # pixel is near 255. A frame whose BRIGHTEST pixel is still almost black was never drawn. The
@@ -48,7 +56,7 @@ def is_blank_capture(image, *, max_brightness: int = _MAX_BRIGHTNESS_FOR_BLANK) 
     return brightest <= max_brightness
 
 
-def capture_non_blank(device, *, attempts: int = 2, retry_delay: float = 0.6) -> Optional[object]:
+def capture_non_blank(device, *, attempts: int = 2, retry_delay: float = 0.6) -> Optional[PILImage]:
     """Screenshot the device, retrying while the frame comes back blank.
 
     Returns the first usable PIL image, or None when every attempt was blank — the caller then
@@ -97,3 +105,18 @@ def crop_jpeg_data_url(image, bounds, *, padding: int = 2, scale: int = 1, quali
     buffer = io.BytesIO()
     cropped.save(buffer, format="JPEG", quality=quality)
     return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def framed_picture(image, box: Tuple[int, int, int, int], size: Tuple[int, int]):
+    """The part of `image` (a PIL screenshot) inside `box` (left, top, right, bottom), scaled to `size`
+    (width, height), up or down (Lanczos: nothing is invented, the pixels are spread or merged)."""
+    from PIL import Image
+
+    return image.crop(box).convert("RGB").resize(size, resample=Image.Resampling.LANCZOS)
+
+
+def ai_picture_path(name: str) -> str:
+    """The path a picture shown to a model is saved at, under the system's temporary folder."""
+    folder = os.path.join(tempfile.gettempdir(), AI_PICTURES_FOLDER)
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, name)
