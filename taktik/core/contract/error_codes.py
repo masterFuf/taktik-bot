@@ -80,6 +80,8 @@ BRIDGE_ERROR_PHRASES: Mapping[str, str] = {
     "DM_REQUESTS_NOT_OPENED": "errorDmRequestsNotOpened",
     # A run that asks for the AI (`WorkflowContract.ai_request`) and has no usable key (`MissingAIKeyError`).
     "missing_ai_key": "errorMissingAiKey",
+    # A feed run that would like or comment posts, and whose AI cannot judge them (`feed/judgement.py`).
+    "FEED_NEEDS_AI": "errorFeedNeedsAi",
     # The launcher (`bridges/launcher.py`): it was named no bridge, or one its manifest does not list
     # (the app and the bot are not of one version); its manifest does not read (a broken install).
     "UNKNOWN_BRIDGE": "errorUnknownBridge",
@@ -105,7 +107,8 @@ BRIDGE_ERROR_PHRASES: Mapping[str, str] = {
 }
 
 #: The expected refusals: the phone has no network (the network door), it stays locked (the door of the run), the app the run needs is not
-#: on the phone, the run asks for the AI and no key is saved (the same code the app's launch gate gives).
+#: on the phone, the run asks for the AI and no key is saved (the same code the app's launch gate gives), a feed
+#: run would like posts and its AI cannot judge them.
 #: The remedy is the operator's, not a fix of the bot; the app's reading of a dead bridge
 #: (`crashErrorCode.ts`) files no crash report for an exit on one of them. Not here: what may be the
 #: bot's own fault (a device that does not connect, an IP rotation that failed, Instagram that does
@@ -116,6 +119,7 @@ BRIDGE_REFUSAL_CODES: Tuple[str, ...] = (
     "INSTAGRAM_NOT_INSTALLED",
     "APP_NOT_INSTALLED",
     "missing_ai_key",
+    "FEED_NEEDS_AI",
 )
 
 #: The codes, as the named closed set the `error` line refers to.

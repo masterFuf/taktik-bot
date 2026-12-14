@@ -19,9 +19,17 @@ import taktik.core.social_media.instagram.actions.base.base_business.term_exclus
 import taktik.core.social_media.instagram.actions.base.device.facade as facade_module
 import taktik.core.social_media.instagram.services.like.orchestration as orchestration
 from profile_posts_phone import ProfilePostsPhone, ReplayScroll, capture, like_on_phone
-from taktik.core.contract.shared import CAPTION, EXCLUDED_TERM, POST_EXCLUDED_TERM, USERNAME
+from taktik.core.contract.shared import (
+    CAPTION,
+    COMMENT_SKIP_POST_DECLINED,
+    EXCLUDED_TERM,
+    POST_EXCLUDED_TERM,
+    USERNAME,
+)
 from taktik.core.shared.filtering.excluded_terms import ExcludedTerms
+from taktik.core.social_media.instagram.actions.base.base_business.term_exclusion import PostVerdict
 from taktik.core.social_media.instagram.services.comment.action import CommentAction
+from taktik.core.social_media.instagram.services.comment.prepared import PreparedComment
 from taktik.core.social_media.instagram.services.like.orchestration import FramedLike
 from taktik.core.social_media.instagram.ui.selectors.locales import set_active_locale
 
@@ -88,6 +96,33 @@ def test_without_terms_the_like_reads_nothing_more(said):
 
     assert like.like_framed_post(record_as="name_4") is FramedLike.LIKED
     assert said == []
+
+
+def test_a_verdict_already_made_on_the_post_is_the_like_s_and_no_caption_is_read_again(said):
+    """The Feed's like after the first lock's judgement (`PreparedComment.bound_verdict`): that verdict
+    stands (here it let the post through; the caption, read again, would leave it out), the caption is not
+    read a second time, and the post is liked."""
+    phone, like = _like(ExcludedTerms(post_terms=("name_11",)))
+    readings = _reading_counted(like)
+    framed = like.scroll_actions.framed_post_identity()
+    assert framed, "the capture frames no post"
+
+    outcome = like.like_framed_post(record_as="name_4", post_checked=PostVerdict(author="name_4", identity=framed))
+
+    assert outcome is FramedLike.LIKED
+    assert readings == [], "the caption was read again"
+    assert [kind for kind, _x, _y in phone.taps] == ["tap"]
+
+
+def test_a_verdict_made_on_another_post_gives_no_like(said):
+    """The post framed now is not the one judged: no tap, no like filed."""
+    phone, like = _like(ExcludedTerms())
+
+    outcome = like.like_framed_post(record_as="name_4",
+                                    post_checked=PostVerdict(author="name_2", identity="name_2 a publié une photo"))
+
+    assert outcome is FramedLike.NOT_LIKED
+    assert phone.taps == [] and like.rows == []
 
 
 def _reading_counted(like):
@@ -166,3 +201,45 @@ def test_a_post_without_the_term_goes_on_to_its_comment_button(said):
 
     assert comment.opened == ["comment_button"]
     assert said == []
+
+
+# --- The operator's comment on a post the first lock judged (the AI on, its comments off) ---
+# The walk and the Feed judge a post before any gesture once the AI is on, its comments on or not, and hand
+# the judgement to the comment step (`prepared_comment`). Without the AI comment hook, that step is the
+# comment action itself: the operator's comment goes to the post judged and kept, never to another.
+
+
+def test_a_post_the_ai_refused_gets_no_custom_comment(said):
+    phone, comment = _comment(ExcludedTerms())
+    refused = PreparedComment(username="name_4", author="name_4", skip_stage=COMMENT_SKIP_POST_DECLINED,
+                              skip_reason="not for this account")
+
+    result = comment.comment_on_post(custom_comments=["Très belle photo"], username="name_4",
+                                     prepared_comment=refused)
+
+    assert result["commented"] is False and result["skipped"] is True
+    assert result["skip_reason"] == "not for this account"
+    assert comment.opened == [] and phone.taps == [], "the comment box was opened"
+
+
+def test_a_custom_comment_goes_to_the_post_the_ai_kept_without_a_second_reading(said):
+    _phone, comment = _comment(ExcludedTerms(post_terms=("name_11",)))
+    readings = _reading_counted(comment)
+    kept = PreparedComment(username="name_4", author="name_4",
+                           identity=comment.scroll_actions.framed_post_identity())
+
+    comment.comment_on_post(custom_comments=["Très belle photo"], username="name_4", prepared_comment=kept)
+
+    assert comment.opened == ["comment_button"]
+    assert readings == [], "the caption was read again: the judgement's verdict stands"
+
+
+def test_a_custom_comment_never_goes_to_a_post_that_slid_in_after_the_judgement(said):
+    phone, comment = _comment(ExcludedTerms())
+    kept = PreparedComment(username="name_4", author="name_2", identity="name_2 a publié une photo")
+
+    result = comment.comment_on_post(custom_comments=["Très belle photo"], username="name_4",
+                                     prepared_comment=kept)
+
+    assert result["commented"] is False
+    assert comment.opened == [] and phone.taps == [], "a post nobody judged was commented"

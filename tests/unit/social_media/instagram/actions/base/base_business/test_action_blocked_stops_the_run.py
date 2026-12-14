@@ -455,7 +455,7 @@ def _feed(phone, gestures):
     feed._is_reel_post = lambda: False
     feed._get_current_post_author = lambda: "bob"
     feed.has_feed_suggestions_carousel = lambda: False
-    feed._like_current_post = lambda record_as=None: gestures.append("like") or True
+    feed._like_current_post = lambda record_as=None, post_checked=None: gestures.append("like") or True
     feed.comment_business = types.SimpleNamespace(
         comment_on_post=lambda **k: gestures.append("comment") or {"commented": True})
     return feed
@@ -485,6 +485,7 @@ def _feed_cards(monkeypatch):
     return cards
 
 
+@pytest.mark.usefixtures("feed_judge_keeps_every_post")
 def test_the_feed_stops_on_the_first_refused_like_before_commenting(_feed_cards):
     gestures = []
     phone = _Phone()
@@ -498,6 +499,7 @@ def test_the_feed_stops_on_the_first_refused_like_before_commenting(_feed_cards)
     assert _feed_cards == [("bob", "like")], "the liked post keeps its copilot card"
 
 
+@pytest.mark.usefixtures("feed_judge_keeps_every_post")
 def test_the_feed_reads_a_lock_set_elsewhere(_feed_cards):
     """A lost phone or a block seen during navigation: the feed loop never read the lock."""
     gestures = []
@@ -509,6 +511,7 @@ def test_the_feed_reads_a_lock_set_elsewhere(_feed_cards):
     assert gestures == []
 
 
+@pytest.mark.usefixtures("feed_judge_keeps_every_post")
 def test_the_feed_without_the_dialog_likes_and_comments_as_before(_feed_cards):
     gestures = []
     feed = _feed(_Phone(), gestures)

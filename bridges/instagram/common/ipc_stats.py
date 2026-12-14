@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Mapping
+
 from bridges.common.bridge_base import _ipc, logger
 
 
@@ -10,55 +12,19 @@ def send_stats(likes: int = 0, follows: int = 0, comments: int = 0, profiles: in
     _ipc.send("stats", likes=likes, follows=follows, comments=comments, profiles=profiles, unfollows=unfollows)
 
 
-def send_instagram_stats(
-    profiles_visited: int = 0,
-    profiles_interacted: int = 0,
-    profiles_filtered: int = 0,
-    private_profiles: int = 0,
-    likes: int = 0,
-    follows: int = 0,
-    comments: int = 0,
-    stories_watched: int = 0,
-    story_likes: int = 0,
-    errors: int = 0,
-    posts_engaged: int = 0,
-):
-    """Send comprehensive Instagram stats update to desktop app.
+def send_instagram_stats(counters: Mapping[str, Any]) -> None:
+    """Send the run's live counters to the desktop app (`InstagramIpcMixin.instagram_stats`).
 
     `posts_engaged` is what a run that never opens a profile actually produces — the feed
     workflow, and the hashtag plan that only engages posts. Without it those runs reported
     nothing at all: the panel showed zeroes, and the session was filed as empty and hidden.
     """
-    _ipc.instagram_stats(
-        profiles_visited=profiles_visited,
-        profiles_interacted=profiles_interacted,
-        profiles_filtered=profiles_filtered,
-        private_profiles=private_profiles,
-        likes=likes,
-        follows=follows,
-        comments=comments,
-        stories_watched=stories_watched,
-        story_likes=story_likes,
-        errors=errors,
-        posts_engaged=posts_engaged,
-    )
+    _ipc.instagram_stats(counters)
 
 
 def _on_stats_update(stats_dict: dict):
     """Callback for BaseStatsManager to send stats via IPC."""
-    send_instagram_stats(
-        profiles_visited=stats_dict.get("profiles_visited", 0),
-        profiles_interacted=stats_dict.get("profiles_interacted", 0),
-        profiles_filtered=stats_dict.get("profiles_filtered", 0),
-        private_profiles=stats_dict.get("private_profiles", 0),
-        likes=stats_dict.get("likes", 0),
-        follows=stats_dict.get("follows", 0),
-        comments=stats_dict.get("comments", 0),
-        stories_watched=stats_dict.get("stories_watched", 0),
-        story_likes=stats_dict.get("story_likes", 0),
-        errors=stats_dict.get("errors", 0),
-        posts_engaged=stats_dict.get("posts_engaged", 0),
-    )
+    send_instagram_stats(stats_dict)
 
 
 def setup_stats_callback():

@@ -50,9 +50,10 @@ class FramedLike(Enum):
 
 class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
 
-    #: Reads and judges the framed post for a comment by AI, before any gesture on it: set by the AI hooks
-    #: (`install_instagram_ai_hooks`) when the AI writes the comments, called with the walk and the
-    #: profile's handle; never raises. None without them: the walk likes and comments as it does without AI.
+    #: Reads and judges the framed post before any gesture on it: set by the AI hooks
+    #: (`install_instagram_ai_hooks`) once the run's AI is on and can judge (its comment models measured), its
+    #: comments on or off, called with the walk (or the Feed) and the post's author; never raises. None
+    #: otherwise: the walk likes and comments as it does without AI, the Feed gives no gesture.
     judge_post_before_comment: Optional[Callable[[Any, str], PreparedComment]] = None
 
     def __init__(self, device, session_manager=None, automation=None):
@@ -344,8 +345,8 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
 
                 # A human glances at each post the first time they reach it, whatever brought it
                 # on screen (grid entry, vertical advance, reopen after a Reel). The deliberate
-                # description read is an engagement step (engagement_sequence). When the AI writes the
-                # comment planned on this post, it judges the post during that glance, before any gesture.
+                # description read is an engagement step (engagement_sequence). When the run's AI can judge,
+                # it judges a post where a comment is planned during that glance, before any gesture.
                 comment_planned = should_comment and posts_commented < max_comments and comment_attempts < 3
                 prepared = None
                 judge = self.judge_post_before_comment
@@ -557,15 +558,18 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
         target = reader()
         return target if isinstance(target, dict) else None
 
-    def like_framed_post(self, record_as: Optional[str] = None) -> FramedLike:
+    def like_framed_post(self, record_as: Optional[str] = None,
+                         post_checked: Optional[PostVerdict] = None) -> FramedLike:
         """Like the framed post of a list of posts (the home feed, a profile's posts, a hashtag's):
         the like `like_current_post` gives on a list, which says apart a post liked now from a post
         already liked. The Feed likes through it: an already-liked post is no like of its run.
 
         `record_as` (the post author) files the like once its heart is seen turned. Nothing is
         liked off a list: the full-screen Reel viewer is `like_current_post`'s. A post the account's
-        excluded terms leave out is EXCLUDED, as in `like_current_post`."""
-        verdict = check_post_terms(self, author_hint=record_as)
+        excluded terms leave out is EXCLUDED, as in `like_current_post`. `post_checked` is the verdict
+        a caller already made on this post (the Feed's, from the first lock's reading): the caption is
+        not read again, and the like goes to the post it was made on only."""
+        verdict = post_checked if post_checked is not None else check_post_terms(self, author_hint=record_as)
         if not verdict.allowed:
             return FramedLike.EXCLUDED
         target = self._framed_like_target()
@@ -831,16 +835,15 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
     def _comment_current_post(self, username, custom_comments, config,
                               prepared_comment: Optional[PreparedComment] = None) -> bool:
         """Post a comment on the current post. Returns True if a comment was posted. A post the AI
-        judged before the like carries its judgement (`prepared_comment`) to the AI comment hook."""
+        judged before the like carries its judgement (`prepared_comment`) to the comment action."""
         try:
             from taktik.core.social_media.instagram.services.comment import CommentBusiness
             comment_business = CommentBusiness(self.device, self.session_manager, self.automation)
-            judged: Dict[str, Any] = {'prepared_comment': prepared_comment} if prepared_comment is not None else {}
             comment_result = comment_business.comment_on_post(
                 custom_comments=custom_comments,
                 config=config,
                 username=username,
-                **judged,
+                prepared_comment=prepared_comment,
             )
             # CommentAction's public contract is a result dictionary. Keep a
             # compatibility guard so an optional hook returning the legacy

@@ -12,12 +12,14 @@ import random
 from typing import Dict, List, Any, Optional
 from loguru import logger
 
+from taktik.core.ai.comments.double_lock import post_needs_decision
 from taktik.core.shared.diagnostics import run_halt
 from taktik.core.social_media.instagram.workflows.common.likers_base import LikersWorkflowBase
 from taktik.core.social_media.instagram.workflows.common.interaction_config import merge_operator_config
 from taktik.core.social_media.instagram.workflows.common.session import stop_reasons
 from taktik.core.social_media.instagram.actions.base.stats import create_workflow_stats
 from taktik.core.social_media.instagram.actions.base.ipc import IPCEmitter
+from taktik.core.social_media.instagram.services.comment.prepared import PreparedComment
 from taktik.core.social_media.instagram.workflows.automation.feed.post_actions import FeedPostActionsMixin
 from taktik.core.social_media.instagram.workflows.automation.feed.suggestions import FeedSuggestionsMixin
 from taktik.core.social_media.instagram.workflows.automation.feed.suggestions_visit import DiscoverSuggestionsVisitMixin
@@ -118,6 +120,26 @@ class FeedBusiness(FeedPostActionsMixin, DiscoverSuggestionsVisitMixin,
         stats['users_interacted'] = stats.get('users_interacted', 0) + 1
         self.stats_manager.increment('profiles_interacted')
         return True
+
+    def _count_judgement(self, author: str, judged: Optional[PreparedComment], stats: Dict[str, Any]) -> None:
+        """The pass's account of the first lock on its posts: judged, kept, refused (by the first lock's
+        stage, a `CommentSkipStage` of the contract), in the run's dict and the live snapshot. A post
+        planned for a gesture on a run without a judge is counted apart, never as judged."""
+        if judged is None:
+            self.logger.warning(f"No AI judge on this run: @{author}'s post gets no gesture")
+            stats['posts_unjudged'] = stats.get('posts_unjudged', 0) + 1
+            return
+        stats['posts_judged'] = stats.get('posts_judged', 0) + 1
+        self.stats_manager.increment('posts_judged')
+        if judged.skip_stage is None:
+            stats['posts_kept'] = stats.get('posts_kept', 0) + 1
+            self.stats_manager.increment('posts_kept')
+            return
+        stats['posts_refused'] = stats.get('posts_refused', 0) + 1
+        self.stats_manager.increment('posts_refused')
+        refusals = stats.setdefault('refusals', {})
+        refusals[judged.skip_stage] = refusals.get(judged.skip_stage, 0) + 1
+        self.logger.info(f"⏭️ @{author}: post refused by the AI ({judged.skip_stage}): no like, no comment")
 
     def _engage_post_author(self, username: str, config: Dict[str, Any],
                             stats: Dict[str, Any]) -> bool:
@@ -408,29 +430,41 @@ class FeedBusiness(FeedPostActionsMixin, DiscoverSuggestionsVisitMixin,
                         # the hashtag posts pass).
                         liked = False
                         commented = False
+                        like_planned = comment_planned = False
+                        judged = None
                         if not post_author:
                             self.logger.warning("Post author unreadable: post not engaged, it could not be recorded")
                         elif self._like_budget_spent():
                             self.logger.info("Like budget spent: post read, not liked")
-                        elif random.randint(1, 100) <= effective_config.get('like_percentage', 100):
-                            if self._like_current_post(record_as=post_author):
-                                posts_liked += 1
-                                stats['likes_made'] += 1
-                                self.stats_manager.increment('likes')
-                                self.logger.info(f"❤️ Post liked ({posts_liked}/{effective_config['max_interactions']})")
-                                liked = True
-                            else:
-                                self.logger.debug("Failed to like post")
+                        else:
+                            # The draws say what is planned on this post; the first lock judges it before
+                            # any of it (`post_needs_decision`), and a post it did not keep, or could not
+                            # judge, gets no gesture: never a like nor a comment on a post no model saw.
+                            like_planned = random.randint(1, 100) <= effective_config.get('like_percentage', 100)
+                            comment_planned = like_planned and random.randint(1, 100) <= effective_config.get('comment_percentage', 0)
+                            if post_needs_decision(comment_planned=comment_planned, like_planned=like_planned, in_feed=True):
+                                judged = self._judge_feed_post(post_author)
+                                self._count_judgement(post_author, judged, stats)
+                            if judged is not None and judged.skip_stage is None:
+                                if self._like_current_post(record_as=post_author, post_checked=judged.bound_verdict):
+                                    posts_liked += 1
+                                    stats['likes_made'] += 1
+                                    self.stats_manager.increment('likes')
+                                    self.logger.info(f"❤️ Post liked ({posts_liked}/{effective_config['max_interactions']})")
+                                    liked = True
+                                else:
+                                    self.logger.debug("Failed to like post")
 
                         # Instagram's "Try again later" right after the like, before the comment
                         # touches the screen: the first refusal ends the run.
                         blocked = liked and self._stop_if_action_blocked(post_author, 'like')
 
-                        # Comment the post when configured: the production comment, filed at the
-                        # send (`_comment_feed_post`). Without an AI comment or a custom comment
-                        # there is no comment at all, never a built-in template.
-                        if liked and not blocked and random.randint(1, 100) <= effective_config.get('comment_percentage', 0):
-                            result = self._comment_feed_post(post_author, effective_config)
+                        # Comment the post when planned: the production comment, filed at the send
+                        # (`_comment_feed_post`), written on the judgement made before the like.
+                        # Without an AI comment or a custom comment there is no comment at all, never
+                        # a built-in template.
+                        if liked and not blocked and comment_planned:
+                            result = self._comment_feed_post(post_author, effective_config, prepared_comment=judged)
                             if result.get('commented'):
                                 stats['comments_made'] += 1
                                 self.stats_manager.increment('comments')
@@ -450,11 +484,18 @@ class FeedBusiness(FeedPostActionsMixin, DiscoverSuggestionsVisitMixin,
                             if post_author:
                                 self._count_interacted_account(post_author, stats)
 
+                        # A post planned for a gesture that the first lock did not keep (or that no
+                        # judge saw) is left as it came: no reading of it, no visit of its author or of
+                        # its likers. The next post.
+                        left_alone = like_planned and (judged is None or judged.skip_stage is not None)
+
                         if liked:
                             feed_action = 'like_comment' if commented else 'like'
                             feed_reason = 'Commenté' if commented else 'Liké'
                         elif not post_author:
                             feed_action, feed_reason = 'skip', 'Auteur illisible'
+                        elif left_alone:
+                            feed_action, feed_reason = 'skip', "Refusé par l'IA" if judged is not None else 'Sans juge IA'
                         else:
                             feed_action, feed_reason = 'skip', 'Non liké (probabilité)'
 
@@ -465,23 +506,24 @@ class FeedBusiness(FeedPostActionsMixin, DiscoverSuggestionsVisitMixin,
                             IPCEmitter.emit_feed_decision(post_author, feed_action, reason=feed_reason)
                             break
 
-                        # Human reading of the post (carousel, caption, content-aware dwell)
-                        # replaces the fixed sleep: time is actually spent in front of the post.
-                        self.scroll_actions.human_reading_pause(
-                            read_captions=read_captions, browse_carousels=browse_carousels
-                        )
+                        if not left_alone:
+                            # Human reading of the post (carousel, caption, content-aware dwell)
+                            # replaces the fixed sleep: time is actually spent in front of the post.
+                            self.scroll_actions.human_reading_pause(
+                                read_captions=read_captions, browse_carousels=browse_carousels
+                            )
 
-                        # ACQUISITION from the feed (opt-in). This workflow long engaged only
-                        # its own posts; these two modes take it out of the feed to go and
-                        # find profiles. They are therefore off by default, and the RELATIONSHIP
-                        # filters become relevant again as soon as they are active — unlike the
-                        # feed-liking mode, there is a
-                        # vraie decision d'acquisition a gater.
-                        if visit_author and post_author:
-                            self._engage_post_author(post_author, effective_config, stats)
+                            # ACQUISITION from the feed (opt-in). This workflow long engaged only
+                            # its own posts; these two modes take it out of the feed to go and
+                            # find profiles. They are therefore off by default, and the RELATIONSHIP
+                            # filters become relevant again as soon as they are active — unlike the
+                            # feed-liking mode, there is a
+                            # vraie decision d'acquisition a gater.
+                            if visit_author and post_author:
+                                self._engage_post_author(post_author, effective_config, stats)
 
-                        if visit_likers:
-                            self._engage_post_likers(effective_config, stats)
+                            if visit_likers:
+                                self._engage_post_likers(effective_config, stats)
 
                     # Copilot feed card (skip pure ad-skips, which leave feed_action None).
                     if feed_action is not None:
@@ -558,6 +600,13 @@ class FeedBusiness(FeedPostActionsMixin, DiscoverSuggestionsVisitMixin,
                 self.logger.info(
                     f"✅ Feed workflow completed: {posts_liked} posts liked, "
                     f"{stats.get('users_interacted', 0)} account(s) interacted with"
+                )
+                self.logger.info(
+                    f"Feed posts judged by the AI: {stats.get('posts_judged', 0)}, "
+                    f"kept {stats.get('posts_kept', 0)}, refused {stats.get('posts_refused', 0)}"
+                    + (f" ({', '.join(f'{stage}: {n}' for stage, n in sorted(stats['refusals'].items()))})"
+                       if stats.get('refusals') else "")
+                    + (f", {stats['posts_unjudged']} left without a judge" if stats.get('posts_unjudged') else "")
                 )
                 return stats
             

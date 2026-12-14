@@ -1,41 +1,21 @@
 """Instagram-related IPC event helpers shared by bridge runtimes."""
 
-from typing import Dict, Optional
+from typing import Any, Dict, Mapping, Optional
+
+from taktik.core.contract.instagram_automation import RUN_STATS
+
+#: The counters of the `instagram_stats` line, in the contract's order.
+INSTAGRAM_STATS_COUNTERS = tuple(field.key for field in RUN_STATS.fields)
 
 
 class InstagramIpcMixin:
     """Emit Instagram events through the core IPC send primitive."""
 
-    def instagram_stats(
-        self,
-        profiles_visited: int = 0,
-        profiles_interacted: int = 0,
-        profiles_filtered: int = 0,
-        private_profiles: int = 0,
-        likes: int = 0,
-        follows: int = 0,
-        comments: int = 0,
-        stories_watched: int = 0,
-        story_likes: int = 0,
-        errors: int = 0,
-        posts_engaged: int = 0,
-    ) -> None:
-        """Send comprehensive Instagram stats update."""
-        self.send("instagram_stats", stats={
-            "profiles_visited": profiles_visited,
-            "profiles_interacted": profiles_interacted,
-            "profiles_filtered": profiles_filtered,
-            "private_profiles": private_profiles,
-            "likes": likes,
-            "follows": follows,
-            "comments": comments,
-            "stories_watched": stories_watched,
-            "story_likes": story_likes,
-            "errors": errors,
-            # What a run that never opens a profile produces. Without it the feed workflow
-            # and the posts-only hashtag plan reported nothing at all.
-            "posts_engaged": posts_engaged,
-        })
+    def instagram_stats(self, counters: Mapping[str, Any]) -> None:
+        """Send the run's live counters: each one the contract declares for the line (`RUN_STATS`), 0 when
+        the snapshot lacks it. The names are written once, in the contract: the feed's posts engaged, then
+        the posts its first lock judged, were each added to two lists of keyword arguments before."""
+        self.send("instagram_stats", stats={name: counters.get(name, 0) for name in INSTAGRAM_STATS_COUNTERS})
 
     def instagram_action(self, action: str, username: str, details: dict = None) -> None:
         """Send Instagram action event."""

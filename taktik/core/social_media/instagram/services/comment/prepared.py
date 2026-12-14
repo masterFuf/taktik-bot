@@ -46,5 +46,14 @@ class PreparedComment:
         """The first lock saw sexual content: no like, no comment, and the walk leaves the profile."""
         return self.decision is not None and self.decision.leave_profile
 
+    @property
+    def bound_verdict(self) -> PostVerdict:
+        """The verdict a gesture after this judgement acts on: the excluded terms' one when the account has
+        terms, else a verdict on the post read (its author, its identity). A like or a comment given it goes
+        to this same post only (`term_exclusion.still_the_post_checked`), never to the one that slid in."""
+        if self.post_checked is not None:
+            return self.post_checked
+        return PostVerdict(author=self.author, identity=self.identity)
+
 
 __all__ = ["PreparedComment"]

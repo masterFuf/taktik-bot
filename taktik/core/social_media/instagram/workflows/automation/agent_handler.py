@@ -94,6 +94,7 @@ def run_instagram_automation(
     from taktik.core.social_media.instagram.workflows.automation.config_builder import (
         build_instagram_automation_config,
     )
+    from taktik.core.social_media.instagram.workflows.automation.feed.judgement import refuse_feed_without_judge
 
     # Without a host of its own (the CLI), the run's setup lines go to the log.
     log = log or _log_to_logger
@@ -101,6 +102,12 @@ def run_instagram_automation(
 
     # Read and validated before the host touches the phone: what the reader refuses never reaches it.
     workflow_config = build_instagram_automation_config(payload)
+    ai_config = payload.get("ai") or {}
+    ai_service = None
+    if ai_config.get("enabled") and instagram_ai_service is not None:
+        ai_service = instagram_ai_service(ai_config)
+    # A feed that would like posts no AI can judge does not start (`feed/judgement.py`).
+    refuse_feed_without_judge(workflow_config, ai_service, payload.get("deviceId"))
     phone = connect(package_name)
     # A locked phone or a phone without network does not start its run, from any host (`RunRefused`).
     open_run_door(payload.get("deviceId"))
@@ -120,11 +127,7 @@ def run_instagram_automation(
         log=log,
     )
 
-    ai_config = payload.get("ai") or {}
     decision_mode = (ai_config.get("decision") or {}).get("mode") == "decide"
-    ai_service = None
-    if ai_config.get("enabled") and instagram_ai_service is not None:
-        ai_service = instagram_ai_service(ai_config)
     if ai_service or decision_mode:
         (ai_hook_installer or ai_hooks.install_instagram_ai_hooks)(
             ai=ai_service,

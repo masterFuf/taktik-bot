@@ -14,6 +14,7 @@ from taktik.core.social_media.instagram.actions.base.base_business.term_exclusio
 )
 from taktik.core.database.instagram_posted_comments import InstagramPostedComments
 from taktik.core.social_media.instagram.ui.selectors.surfaces.post import POST_COMMENTS_SELECTORS
+from taktik.core.social_media.instagram.services.comment.prepared import PreparedComment
 from taktik.core.social_media.instagram.services.comment.validation import validate_comment
 
 
@@ -41,7 +42,8 @@ class CommentAction(ThreadContextMixin, BaseBusinessAction):
     def comment_on_post(self, comment_text: str = None,
                        custom_comments: List[str] = None, config: dict = None, username: str = None,
                        ai_metadata: Optional[Dict[str, Any]] = None,
-                       post_checked: Optional[PostVerdict] = None) -> dict:
+                       post_checked: Optional[PostVerdict] = None,
+                       prepared_comment: Optional[PreparedComment] = None) -> dict:
         """Post a comment. `ai_metadata` carries what only the AI hook knows (model, cost,
         reasoning, post caption/description, language) so the stored record of the comment
         is complete; it stays None for template/custom comments.
@@ -52,7 +54,13 @@ class CommentAction(ThreadContextMixin, BaseBusinessAction):
         The account's excluded terms first: a post they leave out gets no comment (skipped,
         `excluded`, said on the `term_exclusion` line). `post_checked` is the verdict the AI hook
         made on its own reading of the caption, before the comment sheet it opened covers the post;
-        without it, the post is read here."""
+        without it, the post is read here.
+
+        `prepared_comment` is the first lock's judgement of this post, made before any gesture on it
+        once the run's AI is on (the Feed, the walk of a profile's posts), its comments on or off: a
+        post it refused gets no comment; a post it kept is commented on its verdict
+        (`PreparedComment.bound_verdict`), without a second reading, and only while it is still the
+        post framed. The AI comment hook takes it in place of this action when the AI writes."""
         config = {**self.default_config, **(config or {})}
 
         stats = {
@@ -63,6 +71,12 @@ class CommentAction(ThreadContextMixin, BaseBusinessAction):
         }
 
         try:
+            if prepared_comment is not None and prepared_comment.skip_stage is not None:
+                self.logger.info(f"Post refused by the AI ({prepared_comment.skip_stage}): not commenting")
+                stats['skipped'] = True
+                stats['skip_reason'] = prepared_comment.skip_reason
+                return stats
+
             if not comment_text:
                 if custom_comments and len(custom_comments) > 0:
                     comment_text = random.choice(custom_comments)
@@ -78,8 +92,14 @@ class CommentAction(ThreadContextMixin, BaseBusinessAction):
                 stats['errors'] += 1
                 return stats
             
-            # The account's excluded terms, once a comment is about to be posted.
-            verdict = post_checked if post_checked is not None else check_post_terms(self, author_hint=username)
+            # The account's excluded terms, once a comment is about to be posted: the AI's judgement
+            # checked them on its own reading.
+            if post_checked is not None:
+                verdict = post_checked
+            elif prepared_comment is not None:
+                verdict = prepared_comment.bound_verdict
+            else:
+                verdict = check_post_terms(self, author_hint=username)
             if not verdict.allowed:
                 stats['skipped'] = True
                 stats['skip_reason'] = verdict.reason

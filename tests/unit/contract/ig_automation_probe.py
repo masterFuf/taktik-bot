@@ -76,7 +76,8 @@ def bridge_file(workflow_type: str) -> Dict[str, Any]:
     data["networkReset"] = {"enabled": True, "method": "data"}
     data["mediaCaptureEnabled"] = False
     # Decision mode on, so the plans' capabilities are read; the key long enough to build the service.
-    data["ai"].update(enabled=True, provider="openrouter", apiKey="sk-probe-key-long-enough")
+    # The AI comments on too: the feed likes only posts its first lock judged, and refuses to start without it.
+    data["ai"].update(enabled=True, provider="openrouter", apiKey="sk-probe-key-long-enough", smartComments=True)
     data["ai"]["decision"]["mode"] = "decide"
     return data
 
