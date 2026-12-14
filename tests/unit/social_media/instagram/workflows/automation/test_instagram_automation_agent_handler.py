@@ -159,9 +159,11 @@ def test_a_start_that_fails_runs_nothing():
         runtime_setup=lambda **kwargs: None,
     )
 
+    # A feed that likes nothing: one that likes needs the AI's judge (`FEED_NEEDS_AI`), and is refused first.
     with pytest.raises(InstagramStartError):
         handler(
-            WorkflowInvocation(platform="instagram", workflow_id="instagram.automation.feed", params={}),
+            WorkflowInvocation(platform="instagram", workflow_id="instagram.automation.feed",
+                               params={"probabilities": {"like": 0}}),
             {},
         )
     assert automations == []
@@ -176,11 +178,12 @@ def test_instagram_automation_handler_defaults_feed_target():
         runtime_setup=lambda **kwargs: runtime_calls.append(kwargs),
     )
 
+    # A feed that likes nothing: one that likes needs the AI's judge (`FEED_NEEDS_AI`), which this run has not.
     handler(
         WorkflowInvocation(
             platform="instagram",
             workflow_id="instagram.automation.feed",
-            params={},
+            params={"probabilities": {"like": 0}},
         ),
         {},
     )

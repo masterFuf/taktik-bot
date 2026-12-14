@@ -76,8 +76,9 @@ def test_step_hook_wraps_every_workflow_step(engine):
         seen.append(step["type"])
         return run_step(step)
 
+    # A feed that likes nothing: one that likes needs the AI's judge (`FEED_NEEDS_AI`), which this run has not.
     agent_handler.run_instagram_automation(
-        {"workflowType": "feed", "target": "feed"},
+        {"workflowType": "feed", "target": "feed", "probabilities": {"like": 0}},
         connect=lambda _package: InstagramRunPhone(device_manager=object()), step_hook=hook,
     )
 
@@ -97,7 +98,8 @@ def test_lab_automation_run_builds_the_engine_through_the_launcher(engine, monke
     lab = Recorder()
 
     result = dispatch_instagram_workflow(
-        workflow_type="feed", target="feed", limits={"maxProfiles": 2}, probabilities={"like": 50},
+        # Browsing only: the Lab has no AI, and a feed that likes needs the AI's judge (`FEED_NEEDS_AI`).
+        workflow_type="feed", target="feed", limits={"maxProfiles": 2}, probabilities={"like": 0},
         session_duration=5, delays=None, conn=SimpleNamespace(device_manager=device_manager),
         device=device_manager.device, tracer=lab, ipc=lab,
     )

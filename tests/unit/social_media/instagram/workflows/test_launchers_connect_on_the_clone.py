@@ -74,7 +74,8 @@ def _story_relay(payload, connect):
 def _automation(payload, connect):
     from taktik.core.social_media.instagram.workflows.automation.agent_handler import run_instagram_automation
 
-    return run_instagram_automation({"workflowType": "feed", **payload}, connect=connect)
+    # A feed that likes nothing: one that likes needs the AI's judge (`FEED_NEEDS_AI`), refused before the phone.
+    return run_instagram_automation({"workflowType": "feed", "probabilities": {"like": 0}, **payload}, connect=connect)
 
 
 def _scraping(payload, connect):
