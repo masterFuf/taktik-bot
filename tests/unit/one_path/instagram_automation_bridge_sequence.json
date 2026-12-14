@@ -405,8 +405,7 @@
       "ai": {
        "enabled": true,
        "smartComments": false,
-       "profileAnalysis": true,
-       "postAnalysis": false
+       "profileAnalysis": true
       }
      }
     }
