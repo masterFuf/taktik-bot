@@ -1,4 +1,4 @@
-"""The home feed likes and comments only a post the first lock judged and kept (Kevin, 2026-12-13).
+"""The home feed likes and comments only a post the first lock judged and kept.
 
 Before, the Feed liked a post on a draw and commented it on a second draw: no model had seen the post. Now
 every gesture planned on a post waits for the first lock's judgement (`post_needs_decision(in_feed=True)`,
