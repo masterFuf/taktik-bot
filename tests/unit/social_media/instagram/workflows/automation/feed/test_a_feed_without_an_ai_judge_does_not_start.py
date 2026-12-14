@@ -1,9 +1,10 @@
 """A feed run that would like posts and whose AI cannot judge them is refused before the phone is touched.
 
-The Feed likes and comments only a post the first lock judged. Without a judge (the AI off, its comments off,
-the comment models not measured at its provider) it would browse and give no gesture: the run does not start,
-and says why with a code the app translates (`FEED_NEEDS_AI`, an expected refusal, not a crash). A feed that
-plans no gesture on its posts needs no judge, and every other workflow starts as before.
+The Feed likes and comments only a post the first lock judged. Without a judge (the AI off, the comment models
+not measured at its provider) it would browse and give no gesture: the run does not start, and says why with a
+code the app translates (`FEED_NEEDS_AI`, an expected refusal, not a crash). The judge comes with the AI, its
+comments on or off. A feed that plans no gesture on its posts needs no judge, and every other workflow starts as
+before.
 """
 
 import types
@@ -56,7 +57,6 @@ _AI_ON = {"enabled": True, "smartComments": True}
 
 @pytest.mark.parametrize("ai, service, why", [
     ({}, None, "the AI is off"),
-    ({"enabled": True, "smartComments": False}, _service(), "the AI comments are off"),
     (_AI_ON, _service(measured=False), "not measured at openrouter"),
 ])
 def test_a_feed_whose_ai_cannot_judge_is_refused_before_the_phone(ai, service, why):
@@ -75,9 +75,11 @@ def test_a_refused_feed_never_connects_the_phone():
     assert connected == []
 
 
-def test_a_feed_with_a_judge_starts_and_gets_its_hooks():
+@pytest.mark.parametrize("ai", [_AI_ON, {"enabled": True, "smartComments": False}])
+def test_a_feed_with_a_judge_starts_and_gets_its_hooks(ai):
+    """The AI on is the judge, its comments on or off: only the AI writing of a comment needs them."""
     service = _service()
-    connected, hooked = _launch(_feed(_AI_ON), service)
+    connected, hooked = _launch(_feed(ai), service)
 
     assert connected and hooked == [service]
 

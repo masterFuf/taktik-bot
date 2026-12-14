@@ -1,6 +1,7 @@
-"""The walk of a profile's posts judges a post for an AI comment before any gesture on it.
+"""The walk of a profile's posts judges a post where a comment is planned before any gesture on it.
 
-When the AI writes the comments, a post where a comment is planned is read and judged by the first lock
+When the run's AI is on (its comments on or off; off, the comment planned is one of the operator's), a post
+where a comment is planned is read and judged by the first lock
 (`LikeOrchestration.judge_post_before_comment`, set by the AI hooks) during the glance at it, before its
 like. A post of sexual content gets no like and no comment, and the walk leaves the profile; any other
 refusal leaves the post without comment, its like kept. A post where no comment is planned asks nothing:

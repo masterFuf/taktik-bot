@@ -107,7 +107,7 @@ def run_instagram_automation(
     if ai_config.get("enabled") and instagram_ai_service is not None:
         ai_service = instagram_ai_service(ai_config)
     # A feed that would like posts no AI can judge does not start (`feed/judgement.py`).
-    refuse_feed_without_judge(workflow_config, ai_config, ai_service, payload.get("deviceId"))
+    refuse_feed_without_judge(workflow_config, ai_service, payload.get("deviceId"))
     phone = connect(package_name)
     # A locked phone or a phone without network does not start its run, from any host (`RunRefused`).
     open_run_door(payload.get("deviceId"))

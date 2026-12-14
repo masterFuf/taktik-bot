@@ -241,3 +241,71 @@ def test_the_judgements_of_a_pass_never_exceed_its_posts_budget(cards):
     assert len(judged) == 8
     assert stats["posts_checked"] == 8 and stats["posts_refused"] == 8
     assert stats["stop_reason"].code == "posts_cap"
+
+
+# --- The AI on, its comments off: the account that must never get an AI comment ---
+# The judge comes with the run's AI (`install_instagram_ai_hooks`), its comments on or off; only the AI
+# writing of a comment waits for `smartComments`. The judge's reading of the screen is played by a double
+# (the module function the installed judge calls); the comment action is the production one, unhooked.
+
+
+def _ai_on_comments_off(monkeypatch):
+    """The hooks installed for a run whose AI is on and its comments off. Returns the AI's model calls."""
+    import taktik.core.social_media.instagram.workflows.common.ai_hooks as ai_hooks
+    from unit.ai_comment_models import two_locks
+
+    ai, models = two_locks()
+    monkeypatch.setattr(ai_hooks, "judge_post_for_comment",
+                        lambda host, username, **_kwargs: PreparedComment(
+                            username=username, author=username, identity=f"{username} a publié une photo"))
+
+    class Device:
+        def screenshot(self):
+            raise AssertionError("no screenshot outside the judge")
+
+    ai_hooks.install_instagram_ai_hooks(ai=ai, ai_config={"smartComments": False}, device=Device(),
+                                        language="fr", log=lambda *_a: None)
+    return models
+
+
+def _unhooked_comment_action(feed):
+    """The feed's comment step on the production comment action; what it answered is kept."""
+    from loguru import logger
+
+    from taktik.core.social_media.instagram.services.comment.action import CommentAction
+
+    action = object.__new__(CommentAction)
+    action.logger = logger.bind(module="test_feed_engages_only_posts_the_ai_kept")
+    action.default_config = {}
+    feed.comment_business = action
+    answers = []
+    del feed._comment_feed_post
+    step = feed._comment_feed_post
+    feed._comment_feed_post = lambda *args, **kwargs: answers.append(step(*args, **kwargs)) or answers[-1]
+    return answers
+
+
+def test_ai_on_comments_off_likes_the_posts_kept_and_writes_no_comment_by_ai(cards, monkeypatch):
+    models = _ai_on_comments_off(monkeypatch)
+    feed = _feed(["lea", "lea", "lea"])
+    answers = _unhooked_comment_action(feed)
+
+    stats = feed.interact_with_feed(_run(comment_percentage=100, max_interactions=2, max_posts_to_check=2))
+
+    assert stats["likes_made"] == 2 and stats["posts_kept"] == 2
+    assert stats["comments_made"] == 0
+    assert [answer.get("skip_reason") for answer in answers] == ["no_comment_text"] * 2, \
+        "the comment step did not reach the unhooked action"
+    assert models.calls == [], "a model was asked to write"
+
+
+def test_ai_on_comments_off_and_a_comment_share_at_0_gives_no_comment_at_all(cards, monkeypatch):
+    _ai_on_comments_off(monkeypatch)
+    feed = _feed(["max", "max", "max"])
+
+    stats = feed.interact_with_feed(_run(comment_percentage=0, custom_comments=["Très belle photo"],
+                                         max_interactions=2, max_posts_to_check=2))
+
+    assert stats["likes_made"] == 2
+    assert [gesture for gesture in feed.gestures if gesture[0] == "comment"] == []
+    assert stats["comments_made"] == 0

@@ -397,18 +397,16 @@ def _write_and_publish_comment(
     )
 
 
-def _install_comment_hooks(*, ai: Any, ai_config: Mapping[str, Any], device: Any, language: str,
-                           log: LogCallback) -> None:
-    """The AI writes the comments: `CommentAction.comment_on_post` goes through the two locks, and the
-    walk of a profile's posts judges a post before any gesture on it when a comment is planned there."""
-    from taktik.core.social_media.instagram.services.comment.action import CommentAction
+def _install_post_judge(*, ai: Any, ai_config: Mapping[str, Any], device: Any, language: str,
+                        log: LogCallback) -> Callable[[Any, str], PreparedComment]:
+    """The run's AI judges a post before any gesture on it (`LikeOrchestration.judge_post_before_comment`):
+    the Feed before its like, the walk of a profile's posts before a planned comment, AI written or the
+    operator's. Installed with the AI, its comments on or off; returns the judge."""
     from taktik.core.social_media.instagram.services.like.orchestration import LikeOrchestration
 
-    original_comment_on_post = CommentAction.comment_on_post
-
     def judge(host: Any, username: str) -> PreparedComment:
-        # Never raises: a judgement that fails is a post without comment, said, and the walk goes on
-        # to its like as it would with no decision.
+        # Never raises: a judgement that fails is a refusal, said; the walk goes on to its like, the Feed
+        # to its next post.
         try:
             return judge_post_for_comment(host, username, ai=ai, ai_config=ai_config, device=device,
                                           language=language, log=log)
@@ -418,6 +416,22 @@ def _install_comment_hooks(*, ai: Any, ai_config: Mapping[str, Any], device: Any
             _comment_skip(username or "", reason, COMMENT_SKIP_DECISION_FAILED)
             return PreparedComment(username=username or "", skip_stage=COMMENT_SKIP_DECISION_FAILED,
                                    skip_reason=reason)
+
+    LikeOrchestration.judge_post_before_comment = staticmethod(judge)
+    if not ai.comment_models_measured:
+        log("warning", f"AI judge: the comment models are not measured at {ai.provider}, no post will be judged "
+                       "on this run (no like or comment on a feed post, no comment on a profile's posts)")
+    log("info", "AI post judge installed: a post is judged before any like or comment planned on it")
+    return judge
+
+
+def _install_comment_hooks(*, ai: Any, ai_config: Mapping[str, Any], language: str, log: LogCallback,
+                           judge: Callable[[Any, str], PreparedComment]) -> None:
+    """The AI writes the comments: `CommentAction.comment_on_post` goes through the two locks, on the
+    judgement `judge` made before the gesture, or made here when none was."""
+    from taktik.core.social_media.instagram.services.comment.action import CommentAction
+
+    original_comment_on_post = CommentAction.comment_on_post
 
     def ai_comment_on_post(self_comment, comment_text=None, custom_comments=None, config=None, username=None,
                            prepared_comment: "PreparedComment | None" = None, **passthrough):
@@ -455,11 +469,28 @@ def _install_comment_hooks(*, ai: Any, ai_config: Mapping[str, Any], device: Any
             return _skipped_comment_result(reason)
 
     CommentAction.comment_on_post = ai_comment_on_post
-    LikeOrchestration.judge_post_before_comment = staticmethod(judge)
-    if not ai.comment_models_measured:
-        log("warning", f"AI comments: the comment models are not measured at {ai.provider}, no comment will "
-                       "be written by AI on this run")
-    log("info", "AI Smart Comments hook installed: two locks, decided before any gesture in a profile's posts")
+    log("info", "AI Smart Comments hook installed: two locks, on the judgement made before the gesture")
+
+
+def _install_judge_and_comment_hooks(*, ai: Any, ai_config: Mapping[str, Any], device: Any, language: str,
+                                     log: LogCallback) -> None:
+    """One judge, installed with the AI: the Feed likes and the walk comments only a post it kept, the AI
+    comments on or off. Without an AI service (the decision mode alone) there is none. The AI writes the
+    comments only when `smartComments` asks it, on that same judge."""
+    judge = None
+    if ai is not None:
+        try:
+            judge = _install_post_judge(ai=ai, ai_config=ai_config, device=device, language=language, log=log)
+        except Exception as exc:  # noqa: BLE001 — a missing hook must never fail a run
+            log("warning", f"Failed to install the AI post judge: {exc}")
+    if ai_config.get("smartComments", False):
+        if judge is None:
+            log("warning", "AI comments asked without an AI post judge: no comment will be written by AI on this run")
+        else:
+            try:
+                _install_comment_hooks(ai=ai, ai_config=ai_config, language=language, log=log, judge=judge)
+            except Exception as exc:  # noqa: BLE001 — a missing hook must never fail a run
+                log("warning", f"Failed to install Smart Comments hook: {exc}")
 
 
 def install_instagram_ai_hooks(
@@ -538,11 +569,7 @@ def install_instagram_ai_hooks(
     except Exception as exc:  # noqa: BLE001 — a missing hook must never fail a run
         log("warning", f"Could not install the in-thread reply hook: {exc}")
 
-    if ai_config.get("smartComments", False):
-        try:
-            _install_comment_hooks(ai=ai, ai_config=ai_config, device=device, language=language, log=log)
-        except Exception as exc:  # noqa: BLE001 — a missing hook must never fail a run
-            log("warning", f"Failed to install Smart Comments hook: {exc}")
+    _install_judge_and_comment_hooks(ai=ai, ai_config=ai_config, device=device, language=language, log=log)
 
     if ai_config.get("profileAnalysis", False) or decision_mode:
         try:

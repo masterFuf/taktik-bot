@@ -1121,3 +1121,42 @@ def test_a_post_left_out_by_the_excluded_terms_gets_no_comment_written(monkeypat
     assert models.calls == [] and "posted" not in captured
     assert said == [("post_excluded_term", "jane_doe", "zorvak", "caption")]
     assert captured["skips"] == ["excluded_terms"]
+
+
+# --- The judge follows the run's AI, its comments on or off ---
+# A post the Feed likes, or a post of a profile the walk comments with the operator's text, is judged
+# by the first lock once the run's AI is on. Only the AI writing of the comment waits for `smartComments`.
+
+
+def test_the_judge_is_installed_with_the_ai_even_when_its_comments_are_off(monkeypatch):
+    from unit.ai_comment_models import two_locks
+    from taktik.core.ai.openrouter_policy import MODEL_COMMENT_DECISION
+    from taktik.core.social_media.instagram.services.like.orchestration import LikeOrchestration
+
+    captured = {}
+    ai, models = two_locks()
+    action_cls = _install_comment_hook(monkeypatch, ai, captured, ai_config={**FRENCH_ACCOUNT, "smartComments": False})
+
+    assert action_cls.comment_on_post.__name__ == "original_comment", \
+        "the AI writes no comment when its comments are off"
+    prepared = LikeOrchestration.judge_post_before_comment(_post("jane_doe Tournage du clip hier soir à Lyon"),
+                                                           "jane_doe")
+
+    assert prepared.skip_stage is None
+    assert models.models() == [MODEL_COMMENT_DECISION], "judged, nothing written"
+
+
+def test_without_an_ai_service_no_judge_is_installed(monkeypatch):
+    from taktik.core.social_media.instagram.services.like.orchestration import LikeOrchestration
+
+    monkeypatch.setattr(LikeOrchestration, "judge_post_before_comment", None)
+    logs = []
+
+    class Device:
+        def screenshot(self):
+            return _CroppableShot()
+
+    install_instagram_ai_hooks(ai=None, ai_config={**FRENCH_ACCOUNT, "smartComments": False}, device=Device(),
+                               language="fr", log=lambda level, message: logs.append((level, message)))
+
+    assert LikeOrchestration.judge_post_before_comment is None
