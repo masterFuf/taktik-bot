@@ -16,7 +16,7 @@ back to `other` rather than inventing a category.
 """
 
 AI_SPEND_PROFILE = "profile"       # classify_profile_niche / analyze_profile_screenshot
-AI_SPEND_POST = "post"             # decide_comment / analyze_post — the look at a post before commenting or liking it
+AI_SPEND_POST = "post"             # decide_comment (analyze_post in the eval replay) — the look at a post before commenting it
 AI_SPEND_COMMENT = "comment"       # generate_smart_comment / generate_comment_reply
 AI_SPEND_VERDICT = "verdict"       # engagement_verdict — is this profile worth engaging?
 AI_SPEND_AUDIENCE = "audience"     # classify_following_usernames_batch — audience/persona signals

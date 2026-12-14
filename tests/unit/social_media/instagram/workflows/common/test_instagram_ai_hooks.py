@@ -1,61 +1,12 @@
-from taktik.core.social_media.instagram.ui.selectors.surfaces.post import (
-    POST_DETAIL_SELECTORS,
-)
 import pytest
 
+from taktik.core.shared.behavior.interaction_plan import proportional_like_cap
 from taktik.core.shared.text import detect_text_language
 from taktik.core.social_media.instagram.workflows.common.ai_hooks import (
-    crop_screenshot_to_post,
     install_instagram_ai_hooks,
     _load_cached_qualification,
     _resolve_comment_language,
 )
-
-
-class FakeElement:
-    def __init__(self, exists, bounds=None):
-        self.exists = exists
-        self.info = {"bounds": bounds or {}}
-
-
-class FakeDevice:
-    def __init__(self, elements):
-        self.elements = elements
-
-    def xpath(self, selector):
-        return self.elements.get(selector, FakeElement(False))
-
-
-class FakeImage:
-    size = (100, 200)
-
-    def __init__(self):
-        self.crop_box = None
-
-    def crop(self, box):
-        cropped = FakeImage()
-        cropped.crop_box = box
-        return cropped
-
-
-def test_crop_screenshot_to_post_uses_post_selector_catalogs():
-    image = FakeImage()
-    device = FakeDevice(
-        {
-            POST_DETAIL_SELECTORS.ai_crop_header_selectors[0]: FakeElement(
-                True,
-                {"top": 40},
-            ),
-            POST_DETAIL_SELECTORS.ai_crop_button_row_selectors[0]: FakeElement(
-                True,
-                {"bottom": 150},
-            ),
-        }
-    )
-
-    cropped = crop_screenshot_to_post(image, device)
-
-    assert cropped.crop_box == (0, 32, 100, 156)
 
 
 def test_install_ai_hooks_without_device_is_noop_and_logs_warning():
@@ -398,6 +349,8 @@ def test_decide_mode_sends_a_counter_not_read_as_unknown(monkeypatch):
     assert captured["facts"]["profile"]["followersCount"] is None
     assert captured["facts"]["profile"]["followingCount"] == 900
     assert captured["facts"]["profile"]["postsCount"] is None
+    # A posts count not read: the engine's like ceiling is the floor of the run (0 here).
+    assert captured["facts"]["limits"]["proportionalLikeCap"] == 0
 
 
 def test_decide_mode_requests_front_plan_for_cached_profile(monkeypatch):
@@ -453,6 +406,8 @@ def test_decide_mode_requests_front_plan_for_cached_profile(monkeypatch):
     assert captured["facts"]["limits"]["maxCommentsPerProfile"] == 0
     assert captured["facts"]["limits"]["maxStoriesPerProfile"] == 0
     assert captured["facts"]["limits"]["maxStoryLikesPerProfile"] == 0
+    # The like ceiling of a 42-post profile, as the engine computes it (one formula, the engine's).
+    assert captured["facts"]["limits"]["proportionalLikeCap"] == proportional_like_cap(42, 0, 3) == 3
     assert captured["profile_data"]["ai_agent_decision"]["mode"] == "decide"
 
 
@@ -745,7 +700,7 @@ class _CroppableShot:
         return None
 
 
-FRENCH_ACCOUNT = {"smartComments": True, "postAnalysis": False,
+FRENCH_ACCOUNT = {"smartComments": True,
                   "accountProfile": {"niche": "Cinema", "language": "fr"}}
 
 
@@ -1003,7 +958,7 @@ def test_an_account_without_a_known_language_does_not_comment_a_spanish_post(mon
     captured = {}
     ai, models = two_locks()
     action_cls = _install_comment_hook(monkeypatch, ai, captured,
-                                       ai_config={"smartComments": True, "postAnalysis": False})
+                                       ai_config={"smartComments": True})
     host = _post("jane_doe Nuestra nueva colección ya está disponible, ven a verla a la tienda este sábado")
 
     result = action_cls.comment_on_post(host, username="jane_doe")

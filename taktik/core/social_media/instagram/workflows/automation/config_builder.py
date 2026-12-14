@@ -594,7 +594,6 @@ def build_instagram_session_config_event(
             "enabled": True,
             "smartComments": ai_config.get("smartComments", False),
             "profileAnalysis": ai_config.get("profileAnalysis", False),
-            "postAnalysis": ai_config.get("postAnalysis", False),
         }
         # Opt-in relevance gating (front-owned settings) — pass through verbatim so a
         # scheduled run gates exactly like a manual one. Absent → engine passthrough.

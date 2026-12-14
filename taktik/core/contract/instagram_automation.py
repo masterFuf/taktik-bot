@@ -331,7 +331,7 @@ ACCOUNT_PERSONA = Shape(
 
 AI = Shape(
     name="InstagramAutomationAi",
-    doc="The AI of the run: comments, profile and post analysis, decision mode.",
+    doc="The AI of the run: comments, profile analysis, decision mode.",
     fields=(
         Field("enabled", "bool", "AI mode; without a key the run goes on without AI.", default=False, via=_AI_SERVICE),
         Field("smartComments", "bool", "The AI writes the comments: a model seeing the post decides whether to "
@@ -339,7 +339,6 @@ AI = Shape(
               "of sexual content gets no like and the profile is left.", default=False, via=_AI_HOOKS),
         Field("profileAnalysis", "bool", "The AI judges each profile before the interaction.", default=False,
               via=_AI_HOOKS),
-        Field("postAnalysis", "bool", "The AI reads each post before the like.", default=False, via=_AI_HOOKS),
         Field("relevanceGating", RELEVANCE_GATING, "Act on the profile verdict.", aliases=("relevance_gating",),
               via=_AI_HOOKS),
         Field("decision", DECISION, "Decision mode."),
@@ -401,7 +400,6 @@ SESSION_CONFIG_ECHO = Shape(
             Field("enabled", "bool", "AI mode."),
             Field("smartComments", "bool", "The AI writes the comments."),
             Field("profileAnalysis", "bool", "The AI judges each profile."),
-            Field("postAnalysis", "bool", "The AI reads each post."),
             Field("relevanceGating", "json", "Acting on the verdict, as sent.", optional=True),
             Field("decision", "json", "Decision mode, as sent.", optional=True),
         )), "The AI modes; only when the AI service is on.", optional=True),
@@ -488,6 +486,8 @@ DECISION_LIMITS = Shape(
     fields=tuple(Field(key, "int", doc) for key, doc in (
         ("maxLikesPerProfile", "Most likes."),
         ("minLikesPerProfile", "Fewest likes."),
+        ("proportionalLikeCap", "Most likes for this profile's post count (`proportional_like_cap`), between the "
+                                "fewest and the most; the fewest when the posts count was not read."),
         ("maxCommentsPerProfile", "Most comments."),
         ("maxStoriesPerProfile", "Most stories watched."),
         ("maxStoryLikesPerProfile", "Most stories liked."),

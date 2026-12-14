@@ -294,6 +294,62 @@ def test_injected_decision_bypasses_probability_rolls():
     assert result['follows'] == 1
 
 
+def _plan_follow_with_story_only():
+    """What the app's allocator plans when the verdict asks no like: follow, and the story."""
+    decision = _agent_decision()
+    decision['plan'].update(likes=0, watchStory=True, maxStorySlides=3)
+    return decision
+
+
+def test_injected_decision_never_follows_alone_when_the_profile_has_no_story():
+    """The `decide` plan crosses the same availability rules as `off` and `enrich`.
+
+    The app planned a follow and the story, no like; the profile has no story. The follow would be the
+    only gesture on the profile: it falls, as rule 2 of `resolve_against_availability` says.
+    """
+    clicks = _ClickActions(follow_ok=True)
+    eng = _Engine(_LikeBusiness(posts_liked=0), clicks)  # no story on this profile
+
+    result = eng._perform_interactions_on_profile(
+        'no_story_target', _cfg(), profile_data={'ai_agent_decision': _plan_follow_with_story_only()},
+    )
+
+    assert clicks.follow_calls == 0
+    assert result['follows'] == 0
+    assert any(message.startswith('Plan final @no_story_target: likes=0, follow=non')
+               for message in eng.logger.infos)
+
+
+def test_injected_decision_never_follows_alone_on_a_profile_without_posts():
+    """A like planned on a profile with no post lands nowhere: the follow would be alone."""
+    clicks = _ClickActions(follow_ok=True)
+    like_biz = _LikeBusiness(posts_liked=0)
+    eng = _Engine(like_biz, clicks)
+
+    result = eng._perform_interactions_on_profile(
+        'empty_grid', _cfg(max_likes_per_profile=3),
+        profile_data={'posts_count': 0, 'ai_agent_decision': _agent_decision()},
+    )
+
+    assert like_biz.calls == 0
+    assert clicks.follow_calls == 0
+    assert result['follows'] == 0
+
+
+def test_injected_decision_still_follows_when_another_gesture_lands():
+    """The rule drops a follow alone, never a follow that comes with a like."""
+    clicks = _ClickActions(follow_ok=True)
+    eng = _Engine(_LikeBusiness(posts_liked=1), clicks)
+
+    result = eng._perform_interactions_on_profile(
+        'liked_and_followed', _cfg(max_likes_per_profile=3),
+        profile_data={'posts_count': 40, 'ai_agent_decision': _agent_decision()},
+    )
+
+    assert clicks.follow_calls == 1
+    assert result['follows'] == 1
+
+
 def test_injected_decision_dry_run_announces_without_any_gesture():
     like_biz = _LikeBusiness(posts_liked=1)
     clicks = _ClickActions(follow_ok=True)
