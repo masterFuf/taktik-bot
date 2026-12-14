@@ -18,9 +18,12 @@ from __future__ import annotations
 
 import os
 import tempfile
-from typing import Optional, Tuple
+from typing import TYPE_CHECKING, Optional, Tuple
 
 from loguru import logger
+
+if TYPE_CHECKING:  # PIL is imported where a picture is made, not when this module loads.
+    from PIL.Image import Image as PILImage
 
 # Where the pictures shown to a model are kept for the run (overwritten by the next of the same name).
 AI_PICTURES_FOLDER = "taktik_ai"
@@ -53,7 +56,7 @@ def is_blank_capture(image, *, max_brightness: int = _MAX_BRIGHTNESS_FOR_BLANK) 
     return brightest <= max_brightness
 
 
-def capture_non_blank(device, *, attempts: int = 2, retry_delay: float = 0.6) -> Optional[object]:
+def capture_non_blank(device, *, attempts: int = 2, retry_delay: float = 0.6) -> Optional[PILImage]:
     """Screenshot the device, retrying while the frame comes back blank.
 
     Returns the first usable PIL image, or None when every attempt was blank — the caller then
