@@ -50,9 +50,10 @@ class FramedLike(Enum):
 
 class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
 
-    #: Reads and judges the framed post for a comment by AI, before any gesture on it: set by the AI hooks
-    #: (`install_instagram_ai_hooks`) when the AI writes the comments, called with the walk and the
-    #: profile's handle; never raises. None without them: the walk likes and comments as it does without AI.
+    #: Reads and judges the framed post before any gesture on it: set by the AI hooks
+    #: (`install_instagram_ai_hooks`) once the run's AI is on, its comments on or off, called with the walk
+    #: (or the Feed) and the post's author; never raises. None without the AI: the walk likes and comments
+    #: as it does without AI, the Feed gives no gesture.
     judge_post_before_comment: Optional[Callable[[Any, str], PreparedComment]] = None
 
     def __init__(self, device, session_manager=None, automation=None):
@@ -834,16 +835,15 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
     def _comment_current_post(self, username, custom_comments, config,
                               prepared_comment: Optional[PreparedComment] = None) -> bool:
         """Post a comment on the current post. Returns True if a comment was posted. A post the AI
-        judged before the like carries its judgement (`prepared_comment`) to the AI comment hook."""
+        judged before the like carries its judgement (`prepared_comment`) to the comment action."""
         try:
             from taktik.core.social_media.instagram.services.comment import CommentBusiness
             comment_business = CommentBusiness(self.device, self.session_manager, self.automation)
-            judged: Dict[str, Any] = {'prepared_comment': prepared_comment} if prepared_comment is not None else {}
             comment_result = comment_business.comment_on_post(
                 custom_comments=custom_comments,
                 config=config,
                 username=username,
-                **judged,
+                prepared_comment=prepared_comment,
             )
             # CommentAction's public contract is a result dictionary. Keep a
             # compatibility guard so an optional hook returning the legacy

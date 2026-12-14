@@ -110,15 +110,14 @@ class FeedPostActionsMixin:
         "Try again later" and closes the sheet it opened. The text is `comment_text` when the
         caller has one (the Taktik Agent autopilot's AI), else the AI comment hook's, else one of
         the operator's custom comments. With neither, no comment. `prepared_comment` is the first
-        lock's judgement of this post, made before its like: the hook writes on it without judging
-        the post again. Only the hook takes it, and only a run with the hook has a judgement."""
-        judged: Dict[str, Any] = {'prepared_comment': prepared_comment} if prepared_comment is not None else {}
+        lock's judgement of this post, made before its like: the comment goes by it, without judging
+        the post again."""
         return self.comment_business.comment_on_post(
             comment_text=comment_text,
             custom_comments=(config or {}).get('custom_comments'),
             config=config,
             username=author,
-            **judged,
+            prepared_comment=prepared_comment,
         ) or {}
 
     def _extract_post_metadata(self) -> Optional[Dict[str, Any]]:
