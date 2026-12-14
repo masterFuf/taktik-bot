@@ -3,7 +3,7 @@
 The `postAnalysis` hook wrapped `LikeOrchestration.like_current_post`: before each like it cropped a
 screenshot and paid the vision model for a description (`ai.analyze_post`) that no code read. Its
 answer went nowhere, and its events reached the Agent panel with no author, so the app could not
-even file the picture. The hook and its setting are gone (2026-12-13); a plan saved before still
+even file the picture. The hook and its setting are gone; a plan saved before still
 carries `postAnalysis: true`, and that key must arm nothing.
 """
 
