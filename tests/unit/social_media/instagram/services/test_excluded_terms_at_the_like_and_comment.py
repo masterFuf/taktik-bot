@@ -21,6 +21,7 @@ import taktik.core.social_media.instagram.services.like.orchestration as orchest
 from profile_posts_phone import ProfilePostsPhone, ReplayScroll, capture, like_on_phone
 from taktik.core.contract.shared import CAPTION, EXCLUDED_TERM, POST_EXCLUDED_TERM, USERNAME
 from taktik.core.shared.filtering.excluded_terms import ExcludedTerms
+from taktik.core.social_media.instagram.actions.base.base_business.term_exclusion import PostVerdict
 from taktik.core.social_media.instagram.services.comment.action import CommentAction
 from taktik.core.social_media.instagram.services.like.orchestration import FramedLike
 from taktik.core.social_media.instagram.ui.selectors.locales import set_active_locale
@@ -88,6 +89,33 @@ def test_without_terms_the_like_reads_nothing_more(said):
 
     assert like.like_framed_post(record_as="name_4") is FramedLike.LIKED
     assert said == []
+
+
+def test_a_verdict_already_made_on_the_post_is_the_like_s_and_no_caption_is_read_again(said):
+    """The Feed's like after the first lock's judgement (`PreparedComment.bound_verdict`): that verdict
+    stands (here it let the post through; the caption, read again, would leave it out), the caption is not
+    read a second time, and the post is liked."""
+    phone, like = _like(ExcludedTerms(post_terms=("name_11",)))
+    readings = _reading_counted(like)
+    framed = like.scroll_actions.framed_post_identity()
+    assert framed, "the capture frames no post"
+
+    outcome = like.like_framed_post(record_as="name_4", post_checked=PostVerdict(author="name_4", identity=framed))
+
+    assert outcome is FramedLike.LIKED
+    assert readings == [], "the caption was read again"
+    assert [kind for kind, _x, _y in phone.taps] == ["tap"]
+
+
+def test_a_verdict_made_on_another_post_gives_no_like(said):
+    """The post framed now is not the one judged: no tap, no like filed."""
+    phone, like = _like(ExcludedTerms())
+
+    outcome = like.like_framed_post(record_as="name_4",
+                                    post_checked=PostVerdict(author="name_2", identity="name_2 a publié une photo"))
+
+    assert outcome is FramedLike.NOT_LIKED
+    assert phone.taps == [] and like.rows == []
 
 
 def _reading_counted(like):

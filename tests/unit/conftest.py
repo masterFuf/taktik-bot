@@ -330,6 +330,25 @@ def _ai_hooks_never_outlive_their_test():
             setattr(owner, attribute, value)
 
 
+@pytest.fixture
+def feed_judge_keeps_every_post():
+    """The first lock keeps every post of the home feed. The Feed likes and comments only a post it judged
+    (`post_needs_decision(in_feed=True)`): its tests about other rules (budgets, counts, stops, blocks) run
+    with this judge, put back after the test by `_ai_hooks_never_outlive_their_test`. Returns the authors
+    judged, in order."""
+    from taktik.core.social_media.instagram.services.comment.prepared import PreparedComment
+    from taktik.core.social_media.instagram.services.like.orchestration import LikeOrchestration
+
+    judged = []
+
+    def judge(_host, username):
+        judged.append(username)
+        return PreparedComment(username=username, author=username)
+
+    LikeOrchestration.judge_post_before_comment = staticmethod(judge)
+    return judged
+
+
 # A test double that outlives its test. `monkeypatch.setattr("a.b.name", fake)` puts back what it
 # found, but a module imported for the first time WHILE `a.b.name` is patched copies the fake
 # (`from a.b import name`) and keeps it for the rest of the session: the one-path rigs left the

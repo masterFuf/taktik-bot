@@ -423,6 +423,9 @@ RUN_STATS = Shape(
         ("story_likes", "Stories liked."),
         ("errors", "Errors."),
         ("posts_engaged", "Posts engaged without opening a profile (feed, hashtag posts)."),
+        ("posts_judged", "Home feed posts the first lock judged before any gesture."),
+        ("posts_kept", "Of those, the posts it kept: liked, and commented when planned."),
+        ("posts_refused", "Of those, the posts it refused: no like, no comment."),
     )),
 )
 

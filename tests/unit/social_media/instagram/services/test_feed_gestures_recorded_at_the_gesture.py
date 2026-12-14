@@ -38,6 +38,9 @@ from taktik.core.social_media.instagram.workflows.automation.feed.post_actions i
 from taktik.core.social_media.instagram.workflows.automation.feed.workflow import FeedBusiness
 from taktik.core.social_media.instagram.ui.selectors.locales import set_active_locale
 
+# The Feed likes only a post the first lock kept: these rules run with a judge that keeps every post.
+pytestmark = pytest.mark.usefixtures("feed_judge_keeps_every_post")
+
 FEED_POST = capture("ig410_fr_feed_heart_of_post_above_at_top.xml")
 PIXEL_3A_H = 2220
 
@@ -156,7 +159,7 @@ def _feed(author="bob", like_ok=True):
     feed._stop_if_action_blocked = lambda username, action: False
     feed.likes = []
     feed.comments = []
-    feed._like_current_post = lambda record_as=None: feed.likes.append(record_as) or like_ok
+    feed._like_current_post = lambda record_as=None, post_checked=None: feed.likes.append(record_as) or like_ok
     feed.comment_business = types.SimpleNamespace(
         comment_on_post=lambda **kw: feed.comments.append(kw) or {"commented": True})
     return feed

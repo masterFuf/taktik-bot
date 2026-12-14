@@ -18,6 +18,9 @@ from unit.social_media.instagram.workflows.automation.feed.test_feed_counts_post
     _feed,
 )
 
+# The Feed likes only a post the first lock kept: these rules run with a judge that keeps every post.
+pytestmark = pytest.mark.usefixtures("feed_judge_keeps_every_post")
+
 
 @pytest.fixture(autouse=True)
 def _quiet(monkeypatch):
@@ -34,7 +37,7 @@ def _feed_as(account, authors):
     feed.liked = []
     feed.visited = []
 
-    def _like(record_as=None):
+    def _like(record_as=None, post_checked=None):
         feed.liked.append(record_as)
         return True
 

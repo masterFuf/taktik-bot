@@ -26,6 +26,9 @@ from taktik.core.social_media.instagram.workflows.automation.config_builder impo
     build_instagram_automation_config,
 )
 
+# The Feed likes only a post the first lock kept: these rules run with a judge that keeps every post.
+pytestmark = pytest.mark.usefixtures("feed_judge_keeps_every_post")
+
 
 # ───────────────────────────────────────────────────────────── no regression
 

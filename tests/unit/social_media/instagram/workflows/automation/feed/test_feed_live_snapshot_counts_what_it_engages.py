@@ -25,6 +25,9 @@ from taktik.core.social_media.instagram.actions.base.stats import BaseStatsManag
 from taktik.core.social_media.instagram.workflows.automation.feed.workflow import FeedBusiness
 from taktik.core.social_media.instagram.workflows.automation.workflow_defaults import FEED_DEFAULTS
 
+# The Feed likes only a post the first lock kept: these rules run with a judge that keeps every post.
+pytestmark = pytest.mark.usefixtures("feed_judge_keeps_every_post")
+
 
 def _quiet():
     return types.SimpleNamespace(**{level: (lambda *a, **k: None) for level in ("debug", "info", "success", "warning", "error")})
@@ -53,7 +56,7 @@ def _feed(snapshots, author_interacts=True, one_author=False):
     feed._get_current_post_author = lambda: "author_1" if one_author else f"author_{screen['post']}"
     feed.has_feed_suggestions_carousel = lambda: False
     feed._stop_if_action_blocked = lambda username, action: False
-    feed._like_current_post = lambda record_as=None: True
+    feed._like_current_post = lambda record_as=None, post_checked=None: True
     feed._perform_interactions_on_profile = lambda username, config, profile_data=None: {
         "actually_interacted": author_interacts, "likes": 1 if author_interacts else 0,
     }

@@ -227,6 +227,14 @@ def test_a_decision_is_taken_when_a_comment_is_planned_and_only_then():
     assert post_needs_decision(comment_planned=False) is False
 
 
+def test_a_like_alone_asks_for_a_decision_in_the_feed_only():
+    """The walk of a profile's posts likes without a judgement; the home feed judges before any gesture."""
+    assert post_needs_decision(comment_planned=False, like_planned=True) is False
+    assert post_needs_decision(comment_planned=False, like_planned=True, in_feed=True) is True
+    assert post_needs_decision(comment_planned=True, like_planned=True, in_feed=True) is True
+    assert post_needs_decision(comment_planned=False, like_planned=False, in_feed=True) is False
+
+
 def test_the_decision_model_is_served_by_its_measured_backends_only():
     """Its bench ran on Darkbloom and Chutes: a call never lands on a backend nobody measured."""
     pinned = policy.PROVIDER_PREFERENCE_BY_MODEL[policy.MODEL_COMMENT_DECISION]

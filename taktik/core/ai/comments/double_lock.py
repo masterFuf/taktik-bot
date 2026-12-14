@@ -50,13 +50,15 @@ UNAVAILABLE_NO_IMAGE = "no_image"      # nothing to show the model: it decides s
 UNAVAILABLE_UNMEASURED = "unmeasured"  # the provider's models were never measured on this task
 
 
-def post_needs_decision(*, comment_planned: bool) -> bool:
-    """Whether the first lock judges a post before any gesture on it: when a comment is planned on it.
+def post_needs_decision(*, comment_planned: bool, like_planned: bool = False, in_feed: bool = False) -> bool:
+    """Whether the first lock judges a post before any gesture on it.
 
-    The one place that says it. A like alone asks nothing: a walk where no comment is planned on a
-    post likes it as it would without the AI. Keyword-only, so a caller names what it plans.
+    The one place that says it. In a walk of a profile's posts, when a comment is planned on the post:
+    a like alone asks nothing there, and the post is liked as it would be without the AI. In the home
+    feed (`in_feed`), before any gesture planned on it, a like alone included: the feed likes only a
+    post the first lock kept. Keyword-only, so a caller names what it plans and where.
     """
-    return comment_planned
+    return comment_planned or (in_feed and like_planned)
 
 
 @dataclass(frozen=True)

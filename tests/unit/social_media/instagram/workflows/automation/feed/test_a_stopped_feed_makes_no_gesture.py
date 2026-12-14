@@ -10,11 +10,16 @@ The phone is played by doubles that write down the gestures asked of it: no scre
 
 import types
 
+import pytest
+
 import taktik.core.social_media.instagram.workflows.automation.feed.workflow as feed_module
 from taktik.core.shared.diagnostics import run_halt
 from taktik.core.social_media.instagram.actions.base.stats import create_workflow_stats
 from taktik.core.social_media.instagram.workflows.automation.feed.workflow import FeedBusiness
 from taktik.core.social_media.instagram.workflows.automation.workflow_defaults import FEED_DEFAULTS
+
+# The Feed likes only a post the first lock kept: these rules run with a judge that keeps every post.
+pytestmark = pytest.mark.usefixtures("feed_judge_keeps_every_post")
 
 _QUIET = types.SimpleNamespace(**{level: (lambda *a, **k: None)
                                    for level in ("debug", "info", "success", "warning", "error")})
@@ -44,7 +49,7 @@ def _feed(gestures, *, stop_on_the_author=False, stop_on_the_like=False):
     feed._get_current_post_author = lambda: "post_author"
     feed._stop_if_action_blocked = lambda username, action: False
 
-    def like(record_as=None):
+    def like(record_as=None, post_checked=None):
         gestures.append("like")
         if stop_on_the_like:
             _stop_now()

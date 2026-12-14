@@ -557,15 +557,18 @@ class LikeOrchestration(PostNavigationMixin, BaseBusinessAction):
         target = reader()
         return target if isinstance(target, dict) else None
 
-    def like_framed_post(self, record_as: Optional[str] = None) -> FramedLike:
+    def like_framed_post(self, record_as: Optional[str] = None,
+                         post_checked: Optional[PostVerdict] = None) -> FramedLike:
         """Like the framed post of a list of posts (the home feed, a profile's posts, a hashtag's):
         the like `like_current_post` gives on a list, which says apart a post liked now from a post
         already liked. The Feed likes through it: an already-liked post is no like of its run.
 
         `record_as` (the post author) files the like once its heart is seen turned. Nothing is
         liked off a list: the full-screen Reel viewer is `like_current_post`'s. A post the account's
-        excluded terms leave out is EXCLUDED, as in `like_current_post`."""
-        verdict = check_post_terms(self, author_hint=record_as)
+        excluded terms leave out is EXCLUDED, as in `like_current_post`. `post_checked` is the verdict
+        a caller already made on this post (the Feed's, from the first lock's reading): the caption is
+        not read again, and the like goes to the post it was made on only."""
+        verdict = post_checked if post_checked is not None else check_post_terms(self, author_hint=record_as)
         if not verdict.allowed:
             return FramedLike.EXCLUDED
         target = self._framed_like_target()

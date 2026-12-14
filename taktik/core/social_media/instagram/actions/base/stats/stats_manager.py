@@ -54,6 +54,11 @@ class BaseStatsManager:
             # this counter they reported zero everywhere, the panel showed blanks and the
             # session was classified as empty, and therefore hidden.
             'posts_engaged': 0,
+            # The home feed's posts the first lock judged before any gesture, and what it said:
+            # kept (a like, and the comment planned) or refused (no gesture at all).
+            'posts_judged': 0,
+            'posts_kept': 0,
+            'posts_refused': 0,
             
             'errors': 0,
             'error_list': [],
@@ -132,6 +137,9 @@ class BaseStatsManager:
             # The output of a run that opens no profile (the Feed: its quota counts posts). The
             # snapshot sent live is this summary: without the key, every snapshot said 0.
             'posts_engaged': self.stats.get('posts_engaged', 0),
+            'posts_judged': self.stats.get('posts_judged', 0),
+            'posts_kept': self.stats.get('posts_kept', 0),
+            'posts_refused': self.stats.get('posts_refused', 0),
             
             'likes_per_hour': self.get_rate_per_hour('likes'),
             'follows_per_hour': self.get_rate_per_hour('follows'),

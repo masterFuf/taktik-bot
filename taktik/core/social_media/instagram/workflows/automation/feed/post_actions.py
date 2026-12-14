@@ -4,7 +4,9 @@ import time
 from typing import Dict, List, Any, Optional
 
 from taktik.core.shared.device.screen import screen_size_of
-from taktik.core.social_media.instagram.services.like.orchestration import FramedLike
+from taktik.core.social_media.instagram.actions.base.base_business.term_exclusion import PostVerdict
+from taktik.core.social_media.instagram.services.comment.prepared import PreparedComment
+from taktik.core.social_media.instagram.services.like.orchestration import FramedLike, LikeOrchestration
 
 
 class FeedPostActionsMixin:
@@ -66,7 +68,18 @@ class FeedPostActionsMixin:
             self.logger.debug(f"Like budget read failed: {e}")
             return False
 
-    def _like_current_post(self, record_as: Optional[str] = None) -> bool:
+    def _judge_feed_post(self, author: str) -> Optional[PreparedComment]:
+        """The first lock's judgement of the framed feed post, before any gesture on it: the judge the
+        AI comment hook installs (`LikeOrchestration.judge_post_before_comment`, which never raises and
+        says its refusals on the `comment_skip` action). None when the run has no judge: the Feed then
+        gives no gesture at all (`post_needs_decision`)."""
+        judge = LikeOrchestration.judge_post_before_comment
+        if judge is None:
+            return None
+        return judge(self, author)
+
+    def _like_current_post(self, record_as: Optional[str] = None,
+                           post_checked: Optional[PostVerdict] = None) -> bool:
         """Like the framed feed post, through the like of a list of posts
         (`LikeOrchestration.like_framed_post`), the one a profile's posts and a hashtag's get: a
         double tap on the framed post's own media or a tap on the heart of its own row, alternated
@@ -75,10 +88,11 @@ class FeedPostActionsMixin:
         the post above.
 
         `record_as` is the post author: the like is filed (ledger row and session counter) as soon
-        as its heart is seen turned, by `LikeOrchestration.record_post_like`. True only for a like
-        given now: an already-liked post returns False here, and nothing is recorded for it."""
+        as its heart is seen turned, by `LikeOrchestration.record_post_like`. `post_checked` binds
+        the like to the post the first lock judged (`PreparedComment.bound_verdict`). True only for a
+        like given now: an already-liked post returns False here, and nothing is recorded for it."""
         try:
-            outcome = self.like_business.like_framed_post(record_as=record_as)
+            outcome = self.like_business.like_framed_post(record_as=record_as, post_checked=post_checked)
         except Exception as e:
             self.logger.warning(f"Feed like failed: {e}")
             return False
@@ -87,19 +101,24 @@ class FeedPostActionsMixin:
         return outcome is FramedLike.LIKED
 
     def _comment_feed_post(self, author: str, config: Dict[str, Any],
-                           comment_text: Optional[str] = None) -> Dict[str, Any]:
+                           comment_text: Optional[str] = None,
+                           prepared_comment: Optional[PreparedComment] = None) -> Dict[str, Any]:
         """Comment the feed post on screen, filed under its author.
 
         The production comment (`CommentAction.comment_on_post`, the hashtag posts pass's): it
         files the comment at the send (session counter, ledger row, posted_comments), looks for
         "Try again later" and closes the sheet it opened. The text is `comment_text` when the
         caller has one (the Taktik Agent autopilot's AI), else the AI comment hook's, else one of
-        the operator's custom comments. With neither, no comment."""
+        the operator's custom comments. With neither, no comment. `prepared_comment` is the first
+        lock's judgement of this post, made before its like: the hook writes on it without judging
+        the post again. Only the hook takes it, and only a run with the hook has a judgement."""
+        judged: Dict[str, Any] = {'prepared_comment': prepared_comment} if prepared_comment is not None else {}
         return self.comment_business.comment_on_post(
             comment_text=comment_text,
             custom_comments=(config or {}).get('custom_comments'),
             config=config,
             username=author,
+            **judged,
         ) or {}
 
     def _extract_post_metadata(self) -> Optional[Dict[str, Any]]:

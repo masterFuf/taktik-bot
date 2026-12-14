@@ -292,8 +292,7 @@ def _still_the_post_judged(host: Any, prepared: PreparedComment) -> bool:
     """The post framed now is the one judged before the like (`term_exclusion.still_the_post_checked`)."""
     reader = getattr(getattr(host, "scroll_actions", None), "framed_post_identity", None)
     current = reader() if callable(reader) else None
-    return still_the_post_checked(host, PostVerdict(author=prepared.author, identity=prepared.identity),
-                                  current, "comment")
+    return still_the_post_checked(host, prepared.bound_verdict, current, "comment")
 
 
 def _write_and_publish_comment(
