@@ -31,6 +31,7 @@ from bridges.instagram.common.ipc_scraping_events import (
     send_post_skipped,
     send_profile_captured,
     send_profile_skipped,
+    send_reaction_seen,
     send_scraping_dq_progress,
     send_scraping_profile_visit,
 )
@@ -101,6 +102,7 @@ __all__ = [
     "send_term_exclusion",
     "send_profile_captured",
     "send_profile_skipped",
+    "send_reaction_seen",
     "send_scraping_profile_visit",
     "send_scraping_dq_progress",
     "send_post_skipped",

@@ -4,7 +4,9 @@ import time
 from typing import TYPE_CHECKING, Dict, Any, List, Optional
 from rich.console import Console
 
+from taktik.core.social_media.instagram.ui.extractors import username_from_media_label
 from taktik.core.social_media.instagram.ui.selectors.shell.navigation import BUTTON_SELECTORS
+from taktik.core.social_media.instagram.ui.selectors.surfaces.hashtag import HASHTAG_SELECTORS
 from taktik.core.social_media.instagram.ui.selectors.surfaces.post import (
     POST_COMMENTS_SELECTORS,
     POST_GRID_SELECTORS,
@@ -105,6 +107,17 @@ class ScrapingPostHelpersMixin:
         """Get the Instagram URL of the currently open post via the Share button."""
         return get_post_url_from_share(self.device, self.logger, extractors=self.ui_extractors)
 
+    def _read_open_post_author(self) -> Optional[str]:
+        """Who the open post is by: its header on a list of posts, its media label in the Reel
+        viewer. None when neither names a handle."""
+        author = self.scroll_actions.framed_post_author()
+        if author:
+            return author
+        label = self.device.xpath(HASHTAG_SELECTORS.reel_author_container[0])
+        if not label.exists:
+            return None
+        return username_from_media_label(label.info.get('contentDescription'))
+
     def _is_in_post_view(self) -> bool:
         """Check if we're in a post view."""
         return is_in_post_view(self.device, self.logger)
@@ -198,6 +211,7 @@ class ScrapingPostHelpersMixin:
         source_name: str,
         enrich_on_the_fly: bool = False,
         source_post_url: str = None,
+        post_author: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Scrape commenters from the current post.
 
@@ -233,6 +247,7 @@ class ScrapingPostHelpersMixin:
                 enrich_on_the_fly=enrich_on_the_fly,
                 source_post_url=source_post_url,
                 strategy=make_commenters_strategy(self),
+                post_author=post_author,
             )
 
             self._close_comments_sheet()

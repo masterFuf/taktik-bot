@@ -29,6 +29,12 @@ PROFILE_NOT_OPENED_CODE = OneOf(
         "in time, or another reason.",
 )
 
+# What a person did under a post, as the scraping tells it (`reaction_seen`).
+REACTION_LIKE = "like"
+REACTION_COMMENT = "comment"
+REACTION_KIND = OneOf(
+    (REACTION_LIKE, REACTION_COMMENT), name="ReactionKind", doc="What a person did under a post.")
+
 #: `enforce_pre_session_ip_rotation` (`bridges/common/network.py`), before the session.
 NETWORK_RESET = Shape(
     name="BridgeNetworkReset",
