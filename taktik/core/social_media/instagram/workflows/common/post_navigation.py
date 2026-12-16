@@ -176,6 +176,42 @@ def _close_share_sheet(device, logger=None) -> bool:
     return closed
 
 
+#: Instagram asks its servers for the link it copies: how long that answer is waited for.
+COPIED_LINK_TIMEOUT_S = 6.0
+COPIED_LINK_POLL_S = 0.5
+
+
+def _clipboard_post_url(device, logger=None) -> Optional[str]:
+    """The Instagram post link the clipboard holds; None when it holds none or cannot be read."""
+    try:
+        held = (device.clipboard or "").strip()
+    except Exception as exc:
+        if logger:
+            logger.debug(f"Clipboard unreadable: {exc}")
+        return None
+    return held if any(marker in held for marker in (
+        'instagram.com/p/', 'instagram.com/reel/', 'instagram.com/tv/')) else None
+
+
+def _freshly_copied_post_url(device, held_before: Optional[str], logger=None) -> Optional[str]:
+    """The post link "Copy link" just put in the clipboard, waited for; None when none came.
+
+    The clipboard can be read, never emptied (Android refuses it to a process in the background), so
+    a link already there before the tap says nothing of this post: on a slow network the link of an
+    earlier copy was read back and the people of one post were filed under another."""
+    deadline = time.monotonic() + COPIED_LINK_TIMEOUT_S
+    while True:
+        url = _clipboard_post_url(device, logger)
+        if url and url != held_before:
+            return url
+        if time.monotonic() >= deadline:
+            if url and logger:
+                logger.warning("get_post_url_from_share: the clipboard still holds the link copied before, "
+                               "this post's link is unknown")
+            return None
+        time.sleep(COPIED_LINK_POLL_S)
+
+
 def get_post_url_from_share(device, logger=None, *, extractors) -> Optional[str]:
     """Extract the Instagram URL of the currently open post via the Share button.
 
@@ -242,6 +278,7 @@ def get_post_url_from_share(device, logger=None, *, extractors) -> Optional[str]
             _close_share_sheet(device, logger)
             return None
 
+        held_before = _clipboard_post_url(device, logger)
         copy_link.click()
         time.sleep(1.0)
 
@@ -262,19 +299,13 @@ def get_post_url_from_share(device, logger=None, *, extractors) -> Optional[str]
                 _close_share_sheet(device, logger)
                 return url
 
-        # Step 4: fallback — try clipboard (devices that copy directly)
-        try:
-            clipboard = device.clipboard
-            if clipboard and any(k in clipboard for k in (
-                'instagram.com/p/', 'instagram.com/reel/', 'instagram.com/tv/'
-            )):
-                url = clipboard.strip()
-                if logger:
-                    logger.debug(f"get_post_url_from_share: URL from clipboard: {url}")
-                _close_share_sheet(device, logger)
-                return url
-        except Exception:
-            pass
+        # Step 4: fallback — the clipboard (devices that copy directly)
+        url = _freshly_copied_post_url(device, held_before, logger)
+        if url:
+            if logger:
+                logger.debug(f"get_post_url_from_share: URL from clipboard: {url}")
+            _close_share_sheet(device, logger)
+            return url
 
         # Nothing worked — close the sheet anyway and return None
         _close_share_sheet(device, logger)
