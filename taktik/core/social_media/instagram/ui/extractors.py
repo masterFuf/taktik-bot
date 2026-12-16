@@ -60,9 +60,14 @@ class InstagramUIExtractors:
         might be read from different posts.
         
         Returns:
-            dict: {'likes': int, 'comments': int} or None if extraction failed
+            dict: {'likes': int, 'comments': int} or None if extraction failed. On a list of posts
+            they are the framed post's, `likes` None when it shows none.
         """
         try:
+            framed = self._framed_post_counts()
+            if framed is not None:
+                return framed if framed["comments"] is not None else None
+
             # The media label is the atomic source on IG 442: one string carries BOTH counts
             # ("Reel de X, 96 J<U+2019>aime, 9 commentaires, 9 aout"), which is exactly what this
             # method exists to read. Without it no carousel selector matched on a French phone
@@ -102,6 +107,11 @@ class InstagramUIExtractors:
             log.error(f"Error in atomic extraction: {e}")
             return None
     
+    def _framed_post_counts(self) -> Optional[Dict[str, Optional[int]]]:
+        """The counts of the post a list of posts frames (`PostReadingMixin.framed_post_counts`);
+        None off a list, where the screen holds a single post."""
+        return self.framed_post.framed_post_counts() if self.framed_post is not None else None
+
     def parse_instagram_number(self, text: str) -> int:
         """Parse Instagram number - delegates to parse_number_from_text"""
         return parse_number_from_text(text)
@@ -149,6 +159,11 @@ class InstagramUIExtractors:
                 except Exception as e:
                     log.debug(f"Reel like selector not found or error: {e}")
             
+            framed = self._framed_post_counts()
+            if framed is not None:
+                log.debug(f"✅ Likes of the framed post: {framed['likes']}")
+                return framed["likes"] or 0
+
             all_photo_elements = self.device.xpath(self.post_selectors.photo_imageview_selector).all()
             
             for i, element in enumerate(all_photo_elements):
@@ -162,29 +177,6 @@ class InstagramUIExtractors:
                         return likes_count
                 except Exception as e:
                     log.debug(f"Error with photo element {i+1}: {e}")
-                    continue
-            
-            for selector in self.post_selectors.button_like_selectors:
-                try:
-                    elements = self.device.xpath(selector).all()
-                    max_likes = 0
-                    max_text = ""
-                    
-                    for element in elements:
-                        element_info = element.info
-                        text = element_info.get('text', '')
-                        if text and self.is_like_count_text(text):
-                            likes_count = self.parse_instagram_number(text)
-                            if likes_count > max_likes:
-                                max_likes = likes_count
-                                max_text = text
-                    
-                    if max_likes > 0:
-                        log.debug(f"✅ Likes extracted from button: {max_likes} (text: '{max_text}')")
-                        return max_likes
-                        
-                except Exception as e:
-                    log.debug(f"Error with button selector {selector}: {e}")
                     continue
             
             log.debug("⚠️ Like count not found")
@@ -210,6 +202,11 @@ class InstagramUIExtractors:
                 except Exception as e:
                     log.debug(f"Reel comment selector not found or error: {e}")
             
+            framed = self._framed_post_counts()
+            if framed is not None:
+                log.debug(f"✅ Comments of the framed post: {framed['comments']}")
+                return framed["comments"] or 0
+
             all_photo_elements = self.device.xpath(self.post_selectors.photo_imageview_selector).all()
             
             for i, element in enumerate(all_photo_elements):
@@ -223,30 +220,6 @@ class InstagramUIExtractors:
                         return comments_count
                 except Exception as e:
                     log.debug(f"Error with photo element {i+1}: {e}")
-                    continue
-            
-            for selector in self.post_selectors.button_like_selectors:
-                try:
-                    elements = self.device.xpath(selector).all()
-                    numeric_buttons = []
-                    for element in elements:
-                        element_info = element.info
-                        text = element_info.get('text', '')
-                        if text and self.is_like_count_text(text):
-                            parsed_number = self.parse_instagram_number(text)
-                            if parsed_number >= 0:
-                                numeric_buttons.append((parsed_number, text))
-                    
-                    if len(numeric_buttons) >= 2:
-                        numeric_buttons.sort(reverse=True, key=lambda x: x[0])
-                        comments_count, comments_text = numeric_buttons[1]
-                        log.debug(f"✅ Comments extracted from buttons: {comments_count}")
-                        return comments_count
-                    elif len(numeric_buttons) == 1:
-                        return 0
-                        
-                except Exception as e:
-                    log.debug(f"Error with button selector {selector}: {e}")
                     continue
             
             log.debug("⚠️ Comment count not found")
