@@ -135,7 +135,8 @@ def test_without_the_action_bar_the_handle_the_caller_stands_on_wins():
     extraction = object.__new__(ProfileExtraction)
     extraction.logger = logger
     extraction.utils = ActionUtils()
-    extraction.device = SimpleNamespace(snapshot=lambda: None)  # the stubs below read the screen
+    extraction.device = SimpleNamespace(snapshot=lambda: None, app_id="com.instagram.android")  # the stubs below read the screen
+    extraction.profile_selectors = PROFILE_SELECTORS
     extraction._random_sleep = lambda *_a, **_k: None
     extraction._get_followers_count_robust = lambda: 120
     extraction._get_following_count_robust = lambda: 80

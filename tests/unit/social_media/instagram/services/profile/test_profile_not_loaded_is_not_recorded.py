@@ -22,6 +22,7 @@ from loguru import logger
 
 from taktik.core.shared.actions.utils import ActionUtils
 from taktik.core.shared.device.ui_dump import parse_ui_dump
+from taktik.core.social_media.instagram.services.profile import extraction as extraction_module
 from taktik.core.social_media.instagram.services.profile import persistence
 from taktik.core.social_media.instagram.services.profile.extraction import ProfileExtraction
 from taktik.core.social_media.instagram.ui.selectors.surfaces.profile import PROFILE_SELECTORS
@@ -121,3 +122,58 @@ def test_a_counter_not_read_on_a_loaded_profile_stays_unknown(recorded):
     assert (info["posts_count"], info["followers_count"], info["following_count"]) == (None, 92, 142)
     assert info["visible_posts_count"] is None and info["has_posts"] is None
     assert recorded[0]["posts_count"] is None
+
+
+class _LoadingPhone(_DumpPhone):
+    """A profile that opens blank and shows its header only at the `loads_at`-th photo."""
+
+    def __init__(self, loads_at):
+        super().__init__("ig410_fr_profile_not_loaded.xml")
+        self._loaded = _DumpPhone("ig410_fr_profile_follow_back.xml")._tree
+        self._loads_at = loads_at
+        self.photos = 0
+
+    def snapshot(self):
+        self.photos += 1
+        if self.photos >= self._loads_at:
+            self._tree = self._loaded
+        return SimpleNamespace(elements=self._tree.xpath)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = SimpleNamespace(seconds=0.0)
+
+    def sleep(seconds):
+        now.seconds += seconds
+
+    monkeypatch.setattr(extraction_module, "time", SimpleNamespace(monotonic=lambda: now.seconds, sleep=sleep))
+    return now
+
+
+def _visit(phone):
+    extraction = _extraction("ig410_fr_profile_not_loaded.xml")
+    extraction.device = phone
+    return extraction.get_complete_profile_info(username="user_1", navigate_if_needed=False, emit_ipc=False)
+
+
+def test_a_profile_that_opens_blank_is_waited_for(recorded, clock):
+    """A collection left each profile three seconds after its tap: the ones a slow network had not
+    loaded by then were passed as unreadable."""
+    info = _visit(_LoadingPhone(loads_at=10))
+
+    assert (info["followers_count"], info["following_count"]) == (92, 142)
+    assert [saved["username"] for saved in recorded] == ["user_1"]
+
+
+def test_a_profile_that_never_loads_is_given_up_on_unrecorded(recorded, clock):
+    assert _visit(_LoadingPhone(loads_at=10_000)) is None
+    assert recorded == []
+    assert clock.seconds == pytest.approx(extraction_module.PROFILE_LOAD_TIMEOUT_S, abs=0.5)
+
+
+def test_a_loaded_profile_is_not_waited_for(recorded, clock):
+    phone = _LoadingPhone(loads_at=1)
+
+    assert _visit(phone) is not None
+    assert phone.photos == 1 and clock.seconds == 0

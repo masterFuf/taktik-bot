@@ -7,12 +7,49 @@ from taktik.core.shared.actions.optional_call import run_bounded_optional
 from taktik.core.social_media.instagram.actions.base.base_business import BaseBusinessAction
 
 
+#: How long a visited profile is given to load, as the followers and likers runs give theirs.
+PROFILE_LOAD_TIMEOUT_S = 8.0
+PROFILE_LOAD_POLL_S = 0.4
+
+
 class ProfileExtraction(BaseBusinessAction):
 
     
     def __init__(self, device, session_manager=None):
         super().__init__(device, session_manager, automation=None, module_name="profile")
     
+    def _photo_of_loaded_profile(self, username: Optional[str]):
+        """A photo of the profile once it has loaded, the last one taken when it has not in time.
+
+        On a slow network the page opens blank: its header container is there at once, so being on
+        a profile screen proves nothing. The proof is a counter of the header, the same the reading
+        asks for. A loaded profile costs no more than its one photo; None when the screen could not
+        be read."""
+        counters = [
+            self.profile_selectors.profile_count_resource_selector(self.device.app_id, resource_id)
+            for resource_id in (
+                self.profile_selectors.followers_count_value_resource_id,
+                self.profile_selectors.following_count_value_resource_id,
+                self.profile_selectors.posts_count_value_resource_id,
+                self.profile_selectors.followers_count_legacy_resource_id,
+                self.profile_selectors.following_count_legacy_resource_id,
+                self.profile_selectors.posts_count_legacy_resource_id,
+            )
+        ]
+        started = time.monotonic()
+        waited = False
+        while True:
+            photo = self._turn_photo()
+            elapsed = time.monotonic() - started
+            if photo is None or self._is_element_present(counters, photo):
+                if waited:
+                    self.logger.info(f"Profile @{username or '?'} loaded after {elapsed:.1f} s more")
+                return photo
+            if elapsed >= PROFILE_LOAD_TIMEOUT_S:
+                return photo
+            waited = True
+            time.sleep(PROFILE_LOAD_POLL_S)
+
     def get_complete_profile_info(self, username: str = None, 
                                  navigate_if_needed: bool = True,
                                  enrich: bool = False,
@@ -41,7 +78,7 @@ class ProfileExtraction(BaseBusinessAction):
             # Flags (private, verified, business) and texts (bio, full name, website, business
             # category, linked accounts, the bio-truncation flag) on ONE photo of the profile: they
             # took one dump each. A screen that could not be read leaves each reader its own try.
-            photo = self._turn_photo()
+            photo = self._photo_of_loaded_profile(username)
             profile_flags = self.detection_actions.get_profile_flags_batch(photo=photo)
             profile_text = self.detection_actions.get_enriched_profile_data(photo=photo)
             original_username = profile_text.get('username')
