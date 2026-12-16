@@ -107,7 +107,7 @@
   "taktik/core/social_media/instagram/workflows/notifications/profile_pipeline.py": 1,
   "taktik/core/social_media/instagram/workflows/scraping/deep_qualify.py": 1,
   "taktik/core/social_media/instagram/workflows/scraping/list_scraping.py": 2,
-  "taktik/core/social_media/instagram/workflows/scraping/post_scraping_helpers.py": 4,
+  "taktik/core/social_media/instagram/workflows/scraping/post_scraping_helpers.py": 3,
   "taktik/core/social_media/instagram/workflows/scraping/scraping_workflow.py": 1,
   "taktik/core/social_media/threads/workflows/_common.py": 1,
   "taktik/core/social_media/threads/workflows/feed_and_interact.py": 1,

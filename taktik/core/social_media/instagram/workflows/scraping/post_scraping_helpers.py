@@ -1,7 +1,6 @@
 ﻿"""Post-level scraping helpers: open posts, detect reels, extract likers/commenters."""
 
 import time
-from datetime import datetime
 from typing import TYPE_CHECKING, Dict, Any, List, Optional
 from rich.console import Console
 
@@ -10,10 +9,14 @@ from taktik.core.social_media.instagram.ui.selectors.surfaces.post import (
     POST_COMMENTS_SELECTORS,
     POST_GRID_SELECTORS,
     POST_LIKERS_SELECTORS,
-    POST_REELS_SELECTORS,
 )
 from taktik.core.shared.behavior.tap import tap_element_human
-from taktik.core.social_media.instagram.workflows.common.detection import is_reel_post, is_in_post_view
+from taktik.core.social_media.instagram.actions.atomic.interaction.bottom_sheet import dismiss_bottom_sheet
+from taktik.core.social_media.instagram.workflows.common.detection import (
+    is_comments_view_open,
+    is_in_post_view,
+    is_likers_popup_open,
+)
 from taktik.core.social_media.instagram.workflows.common.post_navigation import open_first_post_of_profile, get_post_url_from_share
 from taktik.core.social_media.instagram.workflows.scraping.list_strategy import make_commenters_strategy, make_likers_strategy
 
@@ -171,14 +174,23 @@ class ScrapingPostHelpersMixin:
                 strategy=make_likers_strategy(self),
             )
             
-            # Go back from likers list
-            self.device.press("back")
-            time.sleep(1)
-            
+            self._close_likers_sheet()
+
         except Exception as e:
             self.logger.error(f"Error scraping post likers: {e}")
         
         return scraped
+
+    def _close_likers_sheet(self) -> bool:
+        """Close the likers sheet and stay on the post: a Back too many leaves the post, then the
+        grid. The sheet expanded by the scroll takes two (the first one folds it)."""
+        return dismiss_bottom_sheet(
+            self.device, lambda: is_likers_popup_open(self.device, self.logger), log=self.logger)
+
+    def _close_comments_sheet(self) -> bool:
+        """Close the comments sheet and stay on the post, as `_close_likers_sheet` does."""
+        return dismiss_bottom_sheet(
+            self.device, lambda: is_comments_view_open(self.device, self.logger), log=self.logger)
 
     def _scrape_post_commenters(
         self, 
@@ -209,8 +221,7 @@ class ScrapingPostHelpersMixin:
             # Check for 'No comments yet' empty state — close popup and bail out
             if self.device.xpath(POST_COMMENTS_SELECTORS.comment_empty_state_view).exists:
                 self.logger.info("Post has no comments — closing popup and skipping commenters")
-                self.device.press("back")
-                time.sleep(0.5)
+                self._close_comments_sheet()
                 return scraped
 
             # Delegate to the unified scraping loop with the commenters strategy.
@@ -224,116 +235,12 @@ class ScrapingPostHelpersMixin:
                 strategy=make_commenters_strategy(self),
             )
 
-            # Close comments popup. Like the likers bottom sheet, Instagram may
-            # expand it to full-screen when scrolled — needing a second back.
-            self.device.press("back")
-            time.sleep(0.5)
-            try:
-                from taktik.core.social_media.instagram.workflows.common.detection import is_comments_view_open
-                if is_comments_view_open(self.device, self.logger):
-                    self.logger.debug("Comments popup still open after back, closing again")
-                    self.device.press("back")
-                    time.sleep(0.5)
-            except Exception:
-                pass
+            self._close_comments_sheet()
 
         except Exception as e:
             self.logger.error(f"Error scraping post commenters: {e}")
 
         return scraped
-
-    def _is_reel_post(self) -> bool:
-        """Check if current post is a Reel."""
-        return is_reel_post(self.device, self.logger)
-
-    def _extract_likers_from_regular_post(self, max_count: int) -> List[str]:
-        """Extract likers from a regular post by clicking on likes count."""
-        try:
-            # Find and click on like count
-            like_count_element = self.ui_extractors.find_like_count_element(logger_instance=self.logger)
-            if not like_count_element:
-                self.logger.warning("⚠️ Like count element not found")
-                return []
-            
-            self.logger.debug("👆 Clicking on like count")
-            like_count_element.click()
-            time.sleep(2)
-            
-            # Extract usernames from likers popup
-            likers = self._extract_usernames_from_likers_list(max_count)
-            
-            # Close popup
-            self.device.press("back")
-            
-            return likers
-            
-        except Exception as e:
-            self.logger.error(f"❌ Error extracting likers from regular post: {e}")
-            return []
-
-    def _extract_likers_from_reel(self, max_count: int) -> List[str]:
-        """Extract likers from a Reel by clicking on likes count."""
-        try:
-            # Reel-specific selectors for like count
-            reel_like_selectors = POST_REELS_SELECTORS.reel_like_selectors
-            
-            like_element = None
-            for selector in reel_like_selectors:
-                try:
-                    elements = self.device.xpath(selector).all()
-                    for element in elements:
-                        text = element.get_text() if hasattr(element, 'get_text') else ""
-                        if text and self.ui_extractors.is_like_count_text(text):
-                            like_element = element
-                            self.logger.info(f"✅ Reel like count found: '{text}'")
-                            break
-                    if like_element:
-                        break
-                except Exception:
-                    continue
-            
-            if not like_element:
-                self.logger.warning("⚠️ Reel like count not found")
-                return []
-            
-            like_element.click()
-            time.sleep(2)
-            
-            # Extract usernames from likers popup
-            likers = self._extract_usernames_from_likers_list(max_count)
-            
-            # Close popup
-            self.device.press("back")
-            
-            return likers
-            
-        except Exception as e:
-            self.logger.error(f"❌ Error extracting likers from reel: {e}")
-            return []
-
-    def _extract_usernames_from_likers_list(self, max_count: int) -> List[str]:
-        """Every liker of the open likers sheet, up to `max_count`, once its first rows show.
-
-        Read by the reading of the likers of the runs and the Lab
-        (`extract_usernames_from_likers_popup`), which ends at the end of the list; without an
-        account it keeps every liker shown, and the session's clock stops it too."""
-        self.logger.debug("⏳ Waiting for likers popup to load...")
-        for attempt in range(5):
-            time.sleep(1)
-            visible = self.detection_actions.get_visible_followers_with_elements()
-            if visible:
-                self.logger.info(f"✅ Likers popup loaded with {len(visible)} visible users")
-                break
-            self.logger.debug(f"Waiting for popup... attempt {attempt + 1}/5")
-        else:
-            self.logger.warning("⚠️ Likers popup did not load properly")
-            return []
-
-        return self.ui_extractors.extract_usernames_from_likers_popup(
-            max_interactions=max_count,
-            logger_instance=self.logger,
-            keep_going=self._should_continue,
-        )
 
     def _click_next_post(self, seen_positions: set = None) -> bool:
         """Click on the next unseen post in the hashtag/explore grid.
