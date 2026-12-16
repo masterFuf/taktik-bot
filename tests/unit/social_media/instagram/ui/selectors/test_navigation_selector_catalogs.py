@@ -21,7 +21,7 @@ def test_hashtag_selectors_are_built_from_navigation_catalog():
 
     assert selectors[:3] == [
         '//android.widget.TextView[@text="#growth"]',
-        '//*[contains(@text, "#growth")]',
+        '//*[contains(@text, "#growth") '
+        'and not(contains(@resource-id, "action_bar_search_edit_text"))]',
         '//*[contains(@content-desc, "#growth")]',
     ]
-    assert NAVIGATION_SELECTORS.hashtag_text_contains("growth") == '//*[contains(@text, "#growth")]'

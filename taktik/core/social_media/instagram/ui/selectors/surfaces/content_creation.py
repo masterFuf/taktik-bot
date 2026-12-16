@@ -188,8 +188,10 @@ class ContentCreationSelectors:
         return {"className": self.soft_input_window_class_name}
 
     def hashtag_result_selectors(self, hashtag: str) -> List[str]:
+        # Never the search field: it holds the query, hence the same text.
         return [
-            f'//*[contains(@text, "#{hashtag}")]',
+            f'//*[contains(@text, "#{hashtag}") '
+            'and not(contains(@resource-id, "action_bar_search_edit_text"))]',
             '//*[contains(@resource-id, "hashtag")]',
         ]
 

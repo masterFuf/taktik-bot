@@ -191,19 +191,17 @@ class NavigationSelectors:
         return [template.replace("{username}", username) for template in self._search_result_keyword_row_templates]
 
     def hashtag_result_selectors(self, hashtag: str) -> List[str]:
-        """Build selectors for a hashtag result entry."""
+        """Build selectors for a hashtag result entry, never the search field: it holds the
+        query, hence the same text, and is on screen before the results are."""
         hashtag_text = f"#{hashtag}"
         return [
             f'//android.widget.TextView[@text="{hashtag_text}"]',
-            f'//*[contains(@text, "{hashtag_text}")]',
+            f'//*[contains(@text, "{hashtag_text}") '
+            'and not(contains(@resource-id, "action_bar_search_edit_text"))]',
             f'//*[contains(@content-desc, "{hashtag_text}")]',
             '//android.widget.TextView[contains(@text, "publications")]/../..',
             '//android.widget.TextView[contains(@text, "posts")]/../..',
         ]
-
-    def hashtag_text_contains(self, hashtag: str) -> str:
-        """Build the confirmation selector for a loaded hashtag page."""
-        return f'//*[contains(@text, "#{hashtag}")]'
 
 @dataclass
 class ButtonSelectors:

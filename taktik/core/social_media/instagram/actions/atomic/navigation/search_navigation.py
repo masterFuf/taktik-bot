@@ -355,28 +355,24 @@ class SearchNavigationMixin(BaseAction):
             time.sleep(2)
             hashtag_result_selectors = NAVIGATION_SELECTORS.hashtag_result_selectors(hashtag)
             
-            hashtag_clicked = self._find_and_click(hashtag_result_selectors, timeout=3)
+            hashtag_clicked = self._find_and_click(hashtag_result_selectors, timeout=8)
 
             if not hashtag_clicked:
                 self.logger.error(f"Cannot click on hashtag #{hashtag}")
                 return False
             
             self._human_like_delay('navigation')
-            time.sleep(2)
-            
-            hashtag_specific = NAVIGATION_SELECTORS.hashtag_text_contains(hashtag)
-            if self.device.xpath(hashtag_specific).exists:
-                self.logger.debug(f"✅ Hashtag page #{hashtag} loaded successfully")
-                return True
-            
-            for indicator in self.detection_selectors.hashtag_page_indicators:
-                if self.device.xpath(indicator).exists:
-                    self.logger.debug(f"✅ Hashtag page #{hashtag} loaded successfully")
-                    return True
-            
-            self.logger.warning(f"Hashtag page #{hashtag} might be loaded but no confirmation")
+
+            # The hashtag's text proves nothing: the search screen shows it too. The grid does.
+            if not self._wait_for_element(
+                self.detection_selectors.hashtag_page_indicators, timeout=10
+            ):
+                self.logger.error(f"Hashtag page #{hashtag} did not open")
+                return False
+
+            self.logger.debug(f"✅ Hashtag page #{hashtag} loaded successfully")
             return True
-            
+
         except Exception as e:
             self.logger.error(f"Error navigating to hashtag #{hashtag}: {e}")
             return False
