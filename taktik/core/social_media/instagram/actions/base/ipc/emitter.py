@@ -135,6 +135,19 @@ class IPCEmitter:
             log.debug(f"IPC profile_skipped event error: {exc}")
 
     @staticmethod
+    def emit_reaction_seen(username: str, kind: str, post_url: str, post_author: Optional[str] = None,
+                           text: Optional[str] = None) -> None:
+        """Emit who liked or commented a post (`reaction_seen`). The text never goes to the log."""
+        bridge = _get_bridge()
+        if not bridge:
+            return
+        try:
+            if hasattr(bridge, "send_reaction_seen"):
+                bridge.send_reaction_seen(username, kind=kind, post_url=post_url, post_author=post_author, text=text)
+        except Exception as exc:
+            log.warning(f"IPC reaction_seen event not sent: {type(exc).__name__}")
+
+    @staticmethod
     def emit_profile_classification(username: str, classification: Dict[str, Any],
                                    result: str = "", screenshot: Optional[str] = None,
                                    model: Optional[str] = None, provider: Optional[str] = None,

@@ -153,6 +153,9 @@ def _scraping_class():
             IPCEmitter.emit_profile_skipped("carol", "already_processed")
             IPCEmitter.emit_profile_captured("bob", profile, profile_pic_base64="data:image/jpeg;base64,AAAA")
             self._announce_post_url("https://www.instagram.com/p/AbC1/", "cuisine")
+            IPCEmitter.emit_reaction_seen("erin", kind="like", post_url="https://www.instagram.com/p/AbC1/")
+            IPCEmitter.emit_reaction_seen("frank", kind="comment", post_url="https://www.instagram.com/p/AbC1/",
+                                          post_author="alice", text="How much is it?")
             self._collect_open_post("alice", None, set())
             self._qualify_profile_ai(profile, 1)
             self._qualify_profile_ai(dict(profile, username="dave"), 2)

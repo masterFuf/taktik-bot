@@ -16,6 +16,7 @@ from .shared import (
     AI_PROFILE_START_EVENT,
     ERROR_CODE_FIELD,
     ERROR_EVENT,
+    REACTION_KIND,
     device_field,
     instagram_package_field,
 )
@@ -221,6 +222,15 @@ _EVENTS = (
     Event("post_url_found", doc="A hashtag post opened.", fields=(
         Field("url", "string", "Its link."),
         Field("hashtag", "string", "The hashtag walked."),
+    )),
+    Event("reaction_seen", doc="A person who liked or commented the post being read, known already or not; once "
+          "per person, post and kind. Its text is a third party's: never logged.", fields=(
+        Field("username", "string", "The person."),
+        Field("kind", REACTION_KIND, "What they did."),
+        Field("post_url", "string", "The post's link, without the token of its copy."),
+        Field("post_author", "string", "Who the post is by; null when unreadable.", nullable=True),
+        Field("text", "string", "What they wrote, one line per comment; null for a like, or when unreadable.",
+              nullable=True),
     )),
     Event("post_captured", doc="A post collected (`profile_posts`).", fields=(
         Field("username", "string", "Its author."),

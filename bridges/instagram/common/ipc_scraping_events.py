@@ -43,6 +43,11 @@ def send_profile_skipped(username: str, reason: str = "already_in_db", detail: s
     _ipc.send("profile_skipped", username=username, reason=reason, detail=detail)
 
 
+def send_reaction_seen(username: str, kind: str, post_url: str, post_author: str = None, text: str = None):
+    """Send who liked or commented a post. The text is a third party's: it goes out here only."""
+    _ipc.send("reaction_seen", username=username, kind=kind, post_url=post_url, post_author=post_author, text=text)
+
+
 def send_scraping_profile_visit(username: str, profile_data: dict = None):
     """Emit a scraping_profile_visit event (pre-AI, pre-deep-qualify) to the Agent panel."""
     pd = profile_data or {}
@@ -91,6 +96,7 @@ def send_current_post(
 __all__ = [
     "send_profile_captured",
     "send_profile_skipped",
+    "send_reaction_seen",
     "send_scraping_profile_visit",
     "send_scraping_dq_progress",
     "send_post_skipped",

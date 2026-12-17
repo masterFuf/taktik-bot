@@ -18,17 +18,20 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
+from taktik.core.contract.shared import REACTION_COMMENT, REACTION_LIKE
 from taktik.core.social_media.instagram.ui.detectors.scroll_end import (
     ScrollEndDetector,
     likers_list_end_detector,
 )
+from taktik.core.social_media.instagram.workflows.common.comment_reading import read_visible_comments
 from taktik.core.social_media.instagram.workflows.common.detection import (
     is_likers_popup_open,
     is_comments_view_open,
     read_visible_commenters,
 )
+from taktik.core.social_media.instagram.workflows.scraping.reactions import texts_by_author
 
 
 @dataclass
@@ -72,6 +75,12 @@ class ListScrapingStrategy:
     # this kind of list (the followers loop's by default).
     end_detector: Callable[[], ScrollEndDetector] = field(default=ScrollEndDetector)
 
+    # What being in this list says of a person (`REACTION_KIND`); None for followers and following.
+    reaction: Optional[str] = None
+
+    # What the people on screen wrote, by lower-cased handle; None for a list without texts.
+    read_texts: Optional[Callable[[], Dict[str, str]]] = None
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Followers / Following / Likers strategy
@@ -113,7 +122,8 @@ def make_followers_strategy(workflow) -> ListScrapingStrategy:
 def make_likers_strategy(workflow) -> ListScrapingStrategy:
     """The likers sheet of a post: the followers-style list, ending as the reading of the
     likers of the runs ends it (`likers_list_end_detector`)."""
-    return replace(make_followers_strategy(workflow), end_detector=likers_list_end_detector)
+    return replace(make_followers_strategy(workflow), end_detector=likers_list_end_detector,
+                   reaction=REACTION_LIKE)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -151,4 +161,6 @@ def make_commenters_strategy(workflow) -> ListScrapingStrategy:
         scroll_down=_scroll_down,
         # No "load more", no "And X others", no suggestions section in comments.
         enable_suggestions_check=False,
+        reaction=REACTION_COMMENT,
+        read_texts=lambda: texts_by_author(read_visible_comments(device)),
     )

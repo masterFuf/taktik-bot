@@ -71,6 +71,47 @@ def list_visible_profiles(a, p):
             "usernames": usernames[:80], "message": f"{len(usernames)} visible profile(s)"}
 
 
+@action("scraping.read_reactions")
+def read_reactions(a, p):
+    """Read who liked or commented the open post, as a collection tells it (`PostReactions` on the
+    strategy of the sheet on screen): the comments with the length of their text (the Lab keeps its
+    results in a journal, a third party's words do not go there), the likers without. One reading of
+    the rows on screen, no gesture. Be on the open likers or comments sheet of a post; param post_author
+    (optional): left out, as the post's author is in a run."""
+    from types import SimpleNamespace
+
+    from taktik.core.social_media.instagram.workflows.common.detection import (
+        is_comments_view_open,
+        is_likers_popup_open,
+    )
+    from taktik.core.social_media.instagram.workflows.scraping.list_strategy import (
+        make_commenters_strategy,
+        make_likers_strategy,
+    )
+    from taktik.core.social_media.instagram.workflows.scraping.reactions import PostReactions
+
+    host = SimpleNamespace(device=a.device, logger=logger, detection_actions=a.detection, scroll_actions=a.scroll)
+    # The comments first: their sheet is a bottom sheet too, which is what tells a likers sheet.
+    if is_comments_view_open(a.device, logger):
+        strategy = make_commenters_strategy(host)
+    elif is_likers_popup_open(a.device, logger):
+        strategy = make_likers_strategy(host)
+    else:
+        return {"success": False, "message": "no likers or comments sheet is open"}
+
+    told = []
+    reactions = PostReactions(
+        strategy.reaction, "", (p.get("post_author") or "").strip().lstrip("@") or None, strategy.read_texts,
+        emit=lambda username, kind, text, **_post: told.append(
+            {"username": username, "kind": kind, "text_length": len(text) if text else None}))
+    reactions.hear([row.get("username") for row in strategy.get_visible() or []], new_screen=True)
+    reactions.close()
+    unread = sum(1 for line in told if line["kind"] == "comment" and not line["text_length"])
+    return {"success": bool(told),
+            "message": f"{len(told)} {strategy.reaction}(s)" + (f", {unread} without a readable text" if unread else ""),
+            "details": {"count": len(told), "kind": strategy.reaction, "unread_texts": unread, "reactions": told}}
+
+
 @action("scraping.crop_row_avatars")
 def crop_row_avatars(a, p):
     """Crop the picture of each visible row of a followers/following list or a likers sheet, as the

@@ -37,7 +37,7 @@ from taktik.core.contract.instagram_automation import INSTAGRAM_AUTOMATION, WORK
 _SERVICES = "taktik.core.social_media.instagram.services"
 _AUTOMATION = "taktik.core.social_media.instagram.workflows.automation"
 #: IPCEmitter entry points only the scraping workflows call: not on this path.
-_SCRAPING_ONLY = {"emit_scraping_profile_visit", "emit_scraping_dq_progress"}
+_SCRAPING_ONLY = {"emit_scraping_profile_visit", "emit_scraping_dq_progress", "emit_reaction_seen"}
 
 
 # ------------------------------------------------------------------------------------ the run

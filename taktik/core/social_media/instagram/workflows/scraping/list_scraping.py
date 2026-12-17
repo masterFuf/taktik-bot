@@ -26,6 +26,7 @@ from taktik.core.social_media.instagram.workflows.scraping.list_strategy import 
     make_likers_strategy,
 )
 from taktik.core.social_media.instagram.workflows.scraping.deep_qualify import DeepQualifyMixin
+from taktik.core.social_media.instagram.workflows.scraping.reactions import reactions_of_list
 from taktik.core.social_media.instagram.workflows.scraping.persistence import SCRAPED_PROFILE_FIELDS, post_session_type
 
 console = Console()
@@ -501,7 +502,8 @@ class ScrapingListMixin(DeepQualifyMixin):
     def _scrape_list(self, max_count: int, source_type: str, source_name: str,
                       total_available: Optional[int] = None, enrich_on_the_fly: bool = False,
                       source_post_url: str = None,
-                      strategy: ListScrapingStrategy = None) -> List[Dict[str, Any]]:
+                      strategy: ListScrapingStrategy = None,
+                      post_author: Optional[str] = None) -> List[Dict[str, Any]]:
         """
         Scrape usernames from a visible list (followers, following, likers, commenters).
 
@@ -521,6 +523,7 @@ class ScrapingListMixin(DeepQualifyMixin):
             strategy: ListScrapingStrategy implementing the UI-specific extraction.
                       Defaults to ``make_followers_strategy(self)`` for backward compat
                       (followers / following).
+            post_author: Who the post is by, for the reactions its likers and commenters are told as.
 
         Returns:
             List of scraped profile data
@@ -533,6 +536,8 @@ class ScrapingListMixin(DeepQualifyMixin):
         if strategy is None:
             strategy = make_followers_strategy(self)
         scraped = []
+        reactions = reactions_of_list(strategy.reaction, source_post_url, post_author, strategy.read_texts,
+                                      self._is_run_account)
         list_end = strategy.end_detector()
         reading_follows_scroll = True  # the first reading: the page the next scroll is measured on
         scrolls_made = 0
@@ -616,6 +621,10 @@ class ScrapingListMixin(DeepQualifyMixin):
                 visible = strategy.get_visible()
                 # Without a visit, the row's picture is the only one this run sees.
                 avatars = None if enrich_on_the_fly else ReadingAvatars(self.device, self.logger)
+
+                if reactions is not None:
+                    # Before the known people are left aside: their reaction counts as any other.
+                    reactions.hear([f.get('username') for f in visible], new_screen=reading_follows_scroll)
 
                 if reading_follows_scroll:
                     reading_follows_scroll = False
@@ -858,6 +867,9 @@ class ScrapingListMixin(DeepQualifyMixin):
                         else:
                             self.logger.debug("⏳ Loading timeout, continuing anyway...")
         
+        if reactions is not None:
+            reactions.close()
+
         # Log final count vs expected
         if total_available and len(scraped) < total_available:
             self.logger.info(f"📊 Scraped {len(scraped)}/{total_available} ({len(scraped)*100//total_available}%) - some may be hidden/private")
@@ -1089,6 +1101,7 @@ class ScrapingListMixin(DeepQualifyMixin):
                     self.logger.debug("Could not retrieve post URL (share button unavailable)")
 
                 enrich_profiles = self.config.get('enrich_profiles', False)
+                post_author = self._read_open_post_author()
 
                 if scrape_likers:
                     likers = self._scrape_likers_of_open_post(
@@ -1096,6 +1109,7 @@ class ScrapingListMixin(DeepQualifyMixin):
                         source_type='HASHTAG_LIKER',
                         source_name=hashtag,
                         source_post_url=post_url,
+                        post_author=post_author,
                     )
                     total_scraped += len(likers)
 
@@ -1106,6 +1120,7 @@ class ScrapingListMixin(DeepQualifyMixin):
                         source_name=hashtag,
                         enrich_on_the_fly=enrich_profiles,
                         source_post_url=post_url,
+                        post_author=post_author,
                     )
                     total_scraped += len(commenters)
 
@@ -1168,6 +1183,7 @@ class ScrapingListMixin(DeepQualifyMixin):
 
             sources_reached += 1
             time.sleep(2)
+            post_author = self._read_open_post_author()
 
             if scrape_likers:
                 # Extract post metadata (likes count)
@@ -1187,6 +1203,7 @@ class ScrapingListMixin(DeepQualifyMixin):
                     source_type='POST_LIKER',
                     source_name=post_id,
                     source_post_url=post_url,
+                    post_author=post_author,
                 )
                 total_scraped += len(likers)
                 if not likers:
@@ -1199,6 +1216,7 @@ class ScrapingListMixin(DeepQualifyMixin):
                     source_name=post_id,
                     enrich_on_the_fly=enrich_profiles,
                     source_post_url=post_url,
+                    post_author=post_author,
                 )
                 total_scraped += len(commenters)
 
@@ -1214,7 +1232,8 @@ class ScrapingListMixin(DeepQualifyMixin):
         }
 
     def _scrape_likers_of_open_post(self, max_count: int, source_type: str, source_name: str,
-                                    source_post_url: Optional[str]) -> List[Dict[str, Any]]:
+                                    source_post_url: Optional[str],
+                                    post_author: Optional[str] = None) -> List[Dict[str, Any]]:
         """The likers of the post on screen, each one's profile opened when the run enriches; the
         likers sheet is closed behind. The one path of a hashtag's posts and of a post URL."""
         if not self._open_likers_list():
@@ -1227,6 +1246,7 @@ class ScrapingListMixin(DeepQualifyMixin):
             enrich_on_the_fly=self.config.get('enrich_profiles', False),
             source_post_url=source_post_url,
             strategy=make_likers_strategy(self),
+            post_author=post_author,
         )
         self._close_likers_sheet()
         return likers
