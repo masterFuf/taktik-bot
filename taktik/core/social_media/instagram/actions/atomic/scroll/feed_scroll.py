@@ -43,6 +43,10 @@ _MODE_WEIGHTS = (("flick", 0.85), ("drag", 0.15))
 _LAND_GOOD_MAX = 0.12               # incoming header y / h ≤ this ⇒ post framed at top (done)
 _LAND_TARGET = 0.05                 # where the correction drag lands the header (just under the top)
 _MIN_SMOOTH_CORRECTION_H = 0.10     # below this, touch-slop exit would consume most of the drag
+# A post left with its header above the top of the list is pulled back down by this share of the
+# screen at a time: its header was hidden by less than what the post is taller than the list.
+_HEADER_PULL_BACK_H = (0.12, 0.18)
+_HEADER_PULL_BACKS = 2              # pulls at most, each followed by a look at the screen
 # Session exhaustion: the followed feed is declared spent only after this many CONSECUTIVE gestures
 # that saw nothing but ads/suggestions. One filler run (a normal 2-3 ad block between real posts) is
 # NOT the tail — at 2 runs in a row we have glided past ~4-6 junk units with no organic post, which a
@@ -362,13 +366,22 @@ class FeedScrollMixin(PostReadingMixin):
         correction computed from that reading lands on a list that has moved on. The header is
         measured from the top of the list (`_header_below_list_ratio`).
 
-        Best-effort + non-destructive: a NO-OP when no post header is detected (a reel, or an
-        unrecognised surface) → it never regresses the caller. Returns {framed, corrected,
-        land_ratio, framing_decision}, also kept as `_last_landing` for the Lab."""
+        A post taller than the list can be left with its header just above the top, the next
+        header still under the bottom: no header on screen, so no post framed. It is first pulled
+        back down until its header shows (`_pull_post_header_back`).
+
+        Best-effort + non-destructive: a NO-OP when no post header is detected and no post of a
+        list is on screen (a reel, or an unrecognised surface) → it never regresses the caller.
+        Returns {framed, corrected, header_pulled_back, land_ratio, framing_decision}, also kept
+        as `_last_landing` for the Lab."""
         corrected = False
         if advance_mode is not None:
             time.sleep(self._advance_settle_s(advance_mode, settle_scale))
         anchors = self._read_feed_anchors()
+        header_pulled_back = False
+        if self._post_shown_without_header(anchors):
+            anchors = self._pull_post_header_back(anchors)
+            header_pulled_back = bool(anchors.get("header_rows"))
         land = self._header_below_list_ratio(anchors)
         framing_decision = self._framing_decision(anchors, land, "profile_post_header")
         correction_limit = max(0, max_corrections)
@@ -407,10 +420,41 @@ class FeedScrollMixin(PostReadingMixin):
         self._last_landing = {
             "framed": land is not None and land <= _LAND_GOOD_MAX,
             "corrected": corrected,
+            "header_pulled_back": header_pulled_back,
             "land_ratio": land,
             "framing_decision": framing_decision,
         }
         return self._last_landing
+
+    @staticmethod
+    def _post_shown_without_header(anchors: Dict[str, Any]) -> bool:
+        """A post of a list is on screen with no header at all: the list shows a button row (its
+        heart) and no header row. The post's header sits above the top of the list, and the next
+        post's under its bottom. Never true on the full-screen Reel viewer: it has no list."""
+        return (anchors.get("list_top") is not None
+                and not anchors.get("header_rows")
+                and bool(anchors.get("likes")))
+
+    def _pull_post_header_back(self, anchors: Dict[str, Any]) -> Dict[str, Any]:
+        """Pull the list back down until the header of the post on screen shows, as a human does
+        to see whose post it is: a short controlled swipe (`_swipe_content_down`, 1:1, no fling),
+        a look at the screen, and one more when no header shows yet. Returns the anchors read last.
+
+        The first header to come back is this post's own: the post above ends before it."""
+        pulled_px = 0
+        for _ in range(_HEADER_PULL_BACKS):
+            travel_px = random.uniform(*_HEADER_PULL_BACK_H) * self.screen_height
+            self._swipe_content_down(travel_px)
+            pulled_px += int(travel_px)
+            anchors = self._read_feed_anchors()
+            if not self._post_shown_without_header(anchors):
+                break
+        if anchors.get("header_rows"):
+            self.logger.debug(f"📐 post's header pulled back on screen ({pulled_px}px)")
+        else:
+            self.logger.warning(f"Post's header still off the screen after pulling the list "
+                                f"down {pulled_px}px: no post framed")
+        return anchors
 
     # ── ENGINE: advance to the next real post ──────────────────────────────────────
 
