@@ -53,7 +53,7 @@ class InstagramUIExtractors:
         self.popup_selectors = POPUP_SELECTORS
         self.detection_selectors = DETECTION_SELECTORS
     
-    def extract_post_stats_atomic(self) -> Dict[str, int]:
+    def extract_post_stats_atomic(self) -> Optional[Dict[str, Optional[int]]]:
         """
         Extract likes and comments counts atomically from the same carousel element.
         This prevents timing issues during scrolling where likes and comments 

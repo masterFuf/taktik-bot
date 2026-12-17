@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 from bridges.common.bridge_base import _ipc
 
 
@@ -43,7 +45,9 @@ def send_profile_skipped(username: str, reason: str = "already_in_db", detail: s
     _ipc.send("profile_skipped", username=username, reason=reason, detail=detail)
 
 
-def send_reaction_seen(username: str, kind: str, post_url: str, post_author: str = None, text: str = None):
+def send_reaction_seen(
+    username: str, kind: str, post_url: str, post_author: Optional[str] = None, text: Optional[str] = None
+):
     """Send who liked or commented a post. The text is a third party's: it goes out here only."""
     _ipc.send("reaction_seen", username=username, kind=kind, post_url=post_url, post_author=post_author, text=text)
 

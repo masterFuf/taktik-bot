@@ -80,6 +80,7 @@ def read_reactions(a, p):
     (optional): left out, as the post's author is in a run."""
     from types import SimpleNamespace
 
+    from taktik.core.contract.shared import REACTION_COMMENT, REACTION_LIKE
     from taktik.core.social_media.instagram.workflows.common.detection import (
         is_comments_view_open,
         is_likers_popup_open,
@@ -93,23 +94,23 @@ def read_reactions(a, p):
     host = SimpleNamespace(device=a.device, logger=logger, detection_actions=a.detection, scroll_actions=a.scroll)
     # The comments first: their sheet is a bottom sheet too, which is what tells a likers sheet.
     if is_comments_view_open(a.device, logger):
-        strategy = make_commenters_strategy(host)
+        strategy, kind = make_commenters_strategy(host), REACTION_COMMENT
     elif is_likers_popup_open(a.device, logger):
-        strategy = make_likers_strategy(host)
+        strategy, kind = make_likers_strategy(host), REACTION_LIKE
     else:
         return {"success": False, "message": "no likers or comments sheet is open"}
 
     told = []
     reactions = PostReactions(
-        strategy.reaction, "", (p.get("post_author") or "").strip().lstrip("@") or None, strategy.read_texts,
+        kind, "", (p.get("post_author") or "").strip().lstrip("@") or None, strategy.read_texts,
         emit=lambda username, kind, text, **_post: told.append(
             {"username": username, "kind": kind, "text_length": len(text) if text else None}))
     reactions.hear([row.get("username") for row in strategy.get_visible() or []], new_screen=True)
     reactions.close()
     unread = sum(1 for line in told if line["kind"] == "comment" and not line["text_length"])
     return {"success": bool(told),
-            "message": f"{len(told)} {strategy.reaction}(s)" + (f", {unread} without a readable text" if unread else ""),
-            "details": {"count": len(told), "kind": strategy.reaction, "unread_texts": unread, "reactions": told}}
+            "message": f"{len(told)} {kind}(s)" + (f", {unread} without a readable text" if unread else ""),
+            "details": {"count": len(told), "kind": kind, "unread_texts": unread, "reactions": told}}
 
 
 @action("scraping.crop_row_avatars")
