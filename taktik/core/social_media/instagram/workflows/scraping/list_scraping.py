@@ -19,7 +19,6 @@ from taktik.core.shared.device.network_probe import measure_network_baseline
 from taktik.core.shared.vision import capture_non_blank
 from taktik.core.shared.vision.capture import crop_jpeg_data_url
 from taktik.core.social_media.instagram.workflows.common.post_navigation import open_likers_list
-from taktik.core.social_media.instagram.workflows.common.detection import is_likers_popup_open
 from taktik.core.social_media.instagram.workflows.scraping.list_strategy import (
     ListScrapingStrategy,
     make_followers_strategy,
@@ -1092,28 +1091,13 @@ class ScrapingListMixin(DeepQualifyMixin):
                 enrich_profiles = self.config.get('enrich_profiles', False)
 
                 if scrape_likers:
-                    # Open likers popup and scrape
-                    if self._open_likers_list():
-                        time.sleep(1)
-                        likers = self._scrape_list(
-                            max_count=min(20, max_profiles - total_scraped),
-                            source_type='HASHTAG_LIKER',
-                            source_name=hashtag,
-                            enrich_on_the_fly=enrich_profiles,
-                            source_post_url=post_url,
-                            strategy=make_likers_strategy(self),
-                        )
-                        total_scraped += len(likers)
-                        # Close the likers popup. When the user has scrolled to the
-                        # end of the list, Instagram expands the bottom sheet to
-                        # full-screen. In that case, the first back press only
-                        # collapses it (half-open); we detect this and press again.
-                        self.device.press("back")
-                        time.sleep(0.5)
-                        if is_likers_popup_open(self.device, self.logger):
-                            self.logger.debug("Likers popup still open after back (was fully expanded), closing again")
-                            self.device.press("back")
-                            time.sleep(0.5)
+                    likers = self._scrape_likers_of_open_post(
+                        max_count=min(20, max_profiles - total_scraped),
+                        source_type='HASHTAG_LIKER',
+                        source_name=hashtag,
+                        source_post_url=post_url,
+                    )
+                    total_scraped += len(likers)
 
                 if scrape_commenters and total_scraped < max_profiles:
                     # Open comments and scrape commenters
@@ -1198,30 +1182,15 @@ class ScrapingListMixin(DeepQualifyMixin):
                         console.print(f"[dim]   Adjusting target: {likes_count:,} (instead of {remaining:,})[/dim]")
                         target_count = likes_count
 
-                # Detect if it's a Reel or regular post
-                is_reel = self._is_reel_post()
-
-                if is_reel:
-                    console.print("[cyan]📍 Reel detected - opening likers list...[/cyan]")
-                    likers = self._extract_likers_from_reel(target_count)
-                else:
-                    console.print("[cyan]📍 Regular post - opening likers list...[/cyan]")
-                    likers = self._extract_likers_from_regular_post(target_count)
-
-                if likers:
-                    console.print(f"[cyan]📍 Processing {len(likers)} likers...[/cyan]")
-                    for username in likers[:target_count]:
-                        profile_data = {
-                            'username': username,
-                            'source_type': 'POST_LIKER',
-                            'source_name': post_id,
-                            'scraped_at': datetime.now().isoformat()
-                        }
-                        self.scraped_profiles.append(profile_data)
-                        self._save_profile_immediately(profile_data)
-                        total_scraped += 1
-                else:
-                    self.logger.error("Failed to extract likers")
+                likers = self._scrape_likers_of_open_post(
+                    max_count=target_count,
+                    source_type='POST_LIKER',
+                    source_name=post_id,
+                    source_post_url=post_url,
+                )
+                total_scraped += len(likers)
+                if not likers:
+                    self.logger.warning(f"No liker collected from post {post_id}")
 
             if scrape_commenters and total_scraped < max_profiles:
                 console.print("[cyan]📍 Scraping commenters...[/cyan]")
@@ -1243,6 +1212,24 @@ class ScrapingListMixin(DeepQualifyMixin):
             "total_scraped": total_scraped,
             "posts_failed": sources_failed,
         }
+
+    def _scrape_likers_of_open_post(self, max_count: int, source_type: str, source_name: str,
+                                    source_post_url: Optional[str]) -> List[Dict[str, Any]]:
+        """The likers of the post on screen, each one's profile opened when the run enriches; the
+        likers sheet is closed behind. The one path of a hashtag's posts and of a post URL."""
+        if not self._open_likers_list():
+            return []
+        time.sleep(1)
+        likers = self._scrape_list(
+            max_count=max_count,
+            source_type=source_type,
+            source_name=source_name,
+            enrich_on_the_fly=self.config.get('enrich_profiles', False),
+            source_post_url=source_post_url,
+            strategy=make_likers_strategy(self),
+        )
+        self._close_likers_sheet()
+        return likers
 
     def _open_likers_list(self) -> bool:
         """Open the likers list by clicking on like count (for hashtag scraping)."""

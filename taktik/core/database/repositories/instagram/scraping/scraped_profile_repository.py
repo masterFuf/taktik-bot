@@ -6,6 +6,8 @@ from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
+from taktik.core.database.instagram_post_identity import canonical_post_url, post_shortcode_from_url
+
 from ..._base.base_repository import BaseRepository
 
 
@@ -27,7 +29,7 @@ class ScrapedProfileRepository(BaseRepository):
                 ON CONFLICT(scraping_id, profile_id)
                 DO UPDATE SET source_post_url = COALESCE(excluded.source_post_url, source_post_url)
                 """,
-                (scraping_id, profile_id, source_post_url),
+                (scraping_id, profile_id, canonical_post_url(source_post_url) or source_post_url),
             )
             return True
         except Exception as exc:
@@ -165,13 +167,23 @@ class ScrapedProfileRepository(BaseRepository):
         }
 
     def is_post_url_already_scraped(self, post_url: str) -> bool:
-        """Return True when a post URL already produced scraped profiles."""
+        """Return True when a post already produced scraped profiles.
+
+        By its shortcode: a share link carries a token of its own per copy, and the rows written
+        before the links were cleaned still hold theirs."""
         if not post_url:
             return False
-        row = self.query_one(
-            "SELECT 1 FROM scraped_profiles WHERE source_post_url = ? LIMIT 1",
-            (post_url,),
-        )
+        shortcode = post_shortcode_from_url(post_url)
+        if shortcode is None:
+            row = self.query_one(
+                "SELECT 1 FROM scraped_profiles WHERE source_post_url = ? LIMIT 1",
+                (post_url,),
+            )
+        else:
+            row = self.query_one(
+                "SELECT 1 FROM scraped_profiles WHERE instr(source_post_url, ?) > 0 LIMIT 1",
+                (f"/{shortcode}/",),
+            )
         return row is not None
 
     def _map_scraped_profile_row(self, row) -> Dict[str, Any]:

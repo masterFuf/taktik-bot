@@ -684,7 +684,8 @@ STRINGS: Dict[str, List[str]] = {
     ],
     "popup.follow_suggestions_indicators": [],
     "popup.likers_popup_indicators": [
-        "//*[(contains(@text, \"J'aime\") or contains(@text, \"J’aime\"))]",
+        # The sheet's title only: an open Reel spells its like count « Nombre de J’aime », sheet or not.
+        "//*[contains(@resource-id, \"title_text_view\")][(contains(@text, \"J'aime\") or contains(@text, \"J’aime\"))]",
         "//*[contains(@text, \"En commun\")]",
     ],
     "popup.not_now_selectors": [

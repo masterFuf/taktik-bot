@@ -22,6 +22,7 @@ def test_content_creation_uiautomator_fallbacks_are_catalog_owned():
 
 def test_content_creation_hashtag_navigation_selectors_are_catalog_owned():
     assert CONTENT_CREATION_SELECTORS.hashtag_result_selectors("growth") == [
-        '//*[contains(@text, "#growth")]',
+        '//*[contains(@text, "#growth") '
+        'and not(contains(@resource-id, "action_bar_search_edit_text"))]',
         '//*[contains(@resource-id, "hashtag")]',
     ]

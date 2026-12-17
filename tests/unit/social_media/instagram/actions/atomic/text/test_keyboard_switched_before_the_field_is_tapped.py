@@ -382,6 +382,7 @@ def _hashtag_search(phone):
     nav = _action(SearchNavigationMixin, phone)
     nav.navigate_to_search = lambda: True
     nav.detection_selectors = DETECTION_SELECTORS
+    nav._wait_for_element = lambda *_a, **_k: True  # the hashtag page opens
     return nav.navigate_to_hashtag("paris"), "#paris"
 
 
