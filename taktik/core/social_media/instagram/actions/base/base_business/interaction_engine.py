@@ -183,8 +183,9 @@ class InteractionEngineMixin:
             if uses_injected_decision:
                 # Electron already selected actions and quantities. The public Bot validates hard
                 # execution bounds only; a failed/missing response becomes an empty plan.
+                decision_payload = injected_decision if isinstance(injected_decision, dict) else {}
                 plan = interaction_plan_from_payload(
-                    injected_decision.get('plan') if injected_decision.get('ok') else None,
+                    decision_payload.get('plan') if decision_payload.get('ok') else None,
                     config,
                 )
             else:
