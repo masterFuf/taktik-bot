@@ -50,7 +50,7 @@ class PostReactions:
         self._heard: set = set()
         self._without_text: Dict[str, str] = {}  # lower-cased handle -> handle
 
-    def hear(self, usernames: Iterable[str], new_screen: bool) -> None:
+    def hear(self, usernames: Iterable[Optional[str]], new_screen: bool) -> None:
         """The people one reading of the list shows. `new_screen`: the list moved since the last one."""
         shown = {name.lower(): name for name in usernames if name}
         fresh = {key: name for key, name in shown.items()
