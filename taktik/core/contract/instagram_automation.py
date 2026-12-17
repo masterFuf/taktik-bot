@@ -67,6 +67,7 @@ _ACTION = "actions.0"
 #: outside them before the phone is touched.
 _PERCENT = Bounds(minimum=0, maximum=100)
 _AT_LEAST_0 = Bounds(minimum=0)
+_FOLLOWS_PER_FOLLOWER = Bounds(minimum=0, maximum=10)
 #: The runs whose pages set the profile budget (`limits.maxProfiles`): the profile pages and the feed.
 #: The Unfollow page sets the same value through `unfollow.maxUnfollows`; a list sync sends 0.
 _PROFILE_BUDGET_PAGES = ("target_followers", "target_following", "target_profiles", "hashtags", "post_url", "feed")
@@ -117,6 +118,11 @@ FILTERS = Shape(
         Field("minPosts", "int", "Fewest posts.", default=5, attr=f"{_ACTION}.min_posts", bounds=_AT_LEAST_0),
         Field("maxFollowing", "int", "Most accounts followed; 0: no limit.", default=7500,
               attr=f"{_ACTION}.max_following", bounds=_AT_LEAST_0),
+        Field("minFollowsPerFollower", "number", "Fewest accounts followed per follower; 0: no limit.", default=0,
+              attr=f"{_ACTION}.min_follows_per_follower", bounds=_FOLLOWS_PER_FOLLOWER),
+        Field("followMinFollowsPerFollower", "number", "Same ratio, to follow the profile only: under it the other "
+              "actions stay; 0: no limit.", default=0, attr=f"{_ACTION}.follow_min_follows_per_follower",
+              bounds=_FOLLOWS_PER_FOLLOWER),
         Field("skipFollowsUs", "bool", "Leave profiles that follow the account.", default=False,
               attr=f"{_ACTION}.skip_follows_us"),
         Field("skipAlreadyFollowing", "bool", "Leave profiles the account follows.", default=False,
