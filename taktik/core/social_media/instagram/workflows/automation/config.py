@@ -70,6 +70,9 @@ class FilterCriteria:
     max_followers: int = DEFAULT_MAX_FOLLOWERS
     min_posts: int = 3
     max_following: int = DEFAULT_MAX_FOLLOWING
+    # Accounts followed per follower: the first refuses the profile, the second only its follow.
+    min_follows_per_follower: float = 0.0
+    follow_min_follows_per_follower: float = 0.0
     allow_private: bool = False
     # Certified and professional accounts pass unless the operator refuses them.
     allow_verified: bool = True
@@ -88,6 +91,8 @@ class FilterCriteria:
             max_followers=criteria.get('max_followers', DEFAULT_MAX_FOLLOWERS),
             min_posts=criteria.get('min_posts', 3),
             max_following=criteria.get('max_following', DEFAULT_MAX_FOLLOWING),
+            min_follows_per_follower=criteria.get('min_follows_per_follower') or 0.0,
+            follow_min_follows_per_follower=criteria.get('follow_min_follows_per_follower') or 0.0,
             allow_private=criteria.get('allow_private', False),
             allow_verified=bool(criteria.get('allow_verified', True)),
             allow_business=bool(criteria.get('allow_business', True)),
@@ -103,6 +108,8 @@ class FilterCriteria:
             'max_followers': self.max_followers,
             'min_posts': self.min_posts,
             'max_following': self.max_following,
+            'min_follows_per_follower': self.min_follows_per_follower,
+            'follow_min_follows_per_follower': self.follow_min_follows_per_follower,
             'allow_private': self.allow_private,
             'allow_verified': self.allow_verified,
             'allow_business': self.allow_business,

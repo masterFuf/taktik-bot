@@ -125,6 +125,8 @@ INSTAGRAM_PAGE_BOUNDS = {
         "filters.maxFollowers": _AT_LEAST_0,
         "filters.minPosts": _AT_LEAST_0,
         "filters.maxFollowing": _AT_LEAST_0,
+        "filters.minFollowsPerFollower": Bounds(minimum=0, maximum=10),
+        "filters.followMinFollowsPerFollower": Bounds(minimum=0, maximum=10),
         "filters.maxConsecutivePrivateProfiles": Bounds(minimum=0, maximum=50),
         # The likes rail of a feed post: a threshold typed past its end is kept.
         "filters.minPostLikes": _AT_LEAST_0,

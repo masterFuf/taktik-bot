@@ -269,6 +269,8 @@ def _build_action_config(
         "max_followers": int(filters.get("maxFollowers", 50000) or 0),
         "min_posts": int(filters.get("minPosts", 5) or 0),
         "max_following": int(filters.get("maxFollowing", 7500) or 0),
+        "min_follows_per_follower": float(filters.get("minFollowsPerFollower", 0) or 0),
+        "follow_min_follows_per_follower": float(filters.get("followMinFollowsPerFollower", 0) or 0),
         "skip_follows_us": bool(filters.get("skipFollowsUs", False)),
         "skip_already_following": bool(filters.get("skipAlreadyFollowing", False)),
         # Revisit delays, in days, scoped to the account being automated (0 = never come

@@ -18,6 +18,8 @@ from taktik.core.shared.behavior.interaction_plan import (
     sample_story_like_count,
     sample_story_like_slots,
 )
+from taktik.core.shared.config.filters import resolve_filter_criteria
+from taktik.core.shared.filtering.profile_filters import deserves_a_follow
 from taktik.core.shared.diagnostics import run_halt
 from taktik.core.shared.telemetry import emit_step
 from taktik.core.shared.diagnostics.action_block import look_for_action_block
@@ -104,7 +106,7 @@ class InteractionEngineMixin:
         self,
         username: str,
         config: Dict[str, Any],
-        profile_data: Dict[str, Any] = None,
+        profile_data: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Perform interactions (like, follow, comment, story) on a profile
@@ -181,8 +183,9 @@ class InteractionEngineMixin:
             if uses_injected_decision:
                 # Electron already selected actions and quantities. The public Bot validates hard
                 # execution bounds only; a failed/missing response becomes an empty plan.
+                decision_payload = injected_decision if isinstance(injected_decision, dict) else {}
                 plan = interaction_plan_from_payload(
-                    injected_decision.get('plan') if injected_decision.get('ok') else None,
+                    decision_payload.get('plan') if decision_payload.get('ok') else None,
                     config,
                 )
             else:
@@ -192,6 +195,13 @@ class InteractionEngineMixin:
                 plan = build_interaction_plan(
                     config, interactions_to_do, posts_count=posts_count, appetite=appetite,
                 )
+            # === FOLLOWS KEPT FOR THE PROFILES LIKELY TO FOLLOW BACK (opt-in) ===
+            # The follow only: the likes and the stories of the plan stay.
+            if plan.do_follow and not deserves_a_follow(profile_data or {}, resolve_filter_criteria(config)):
+                plan, _ = mask_exhausted_intents(plan, {'follow'})
+                self.logger.info(f"📵 @{username}: follow retiré — trop peu d'abonnements pour ses abonnés")
+                emit_step("follow_kept", action="mask", target=username, masked=['follow'])
+
             # === SPENT BUDGETS ===
             # A spent budget removes ITS OWN intent instead of ending the session: the run keeps
             # liking and watching stories on what it still has. Covers both the per-session

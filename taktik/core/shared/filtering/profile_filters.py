@@ -48,8 +48,9 @@ def exceeds_ceiling(count: Optional[float], ceiling: Optional[float]) -> bool:
 #: Each counter a basic criterion reads, with the code said when it was not read: the reason written
 #: in `filtered_profiles.reason`, which the app phrases (`lib/instagram/skipReasons.ts`).
 UNREAD_COUNTER_CRITERIA = (
-    ('followers_count', ('min_followers', 'max_followers'), 'followers_count_unreadable'),
-    ('following_count', ('max_following',), 'following_count_unreadable'),
+    ('followers_count', ('min_followers', 'max_followers', 'min_follows_per_follower'),
+     'followers_count_unreadable'),
+    ('following_count', ('max_following', 'min_follows_per_follower'), 'following_count_unreadable'),
     ('posts_count', ('min_posts',), 'posts_count_unreadable'),
 )
 
@@ -63,6 +64,27 @@ def unread_counter_reason(profile_info: Mapping[str, Any], criteria: Mapping[str
         if profile_info.get(key) is None and any(criteria.get(name) for name in names):
             return code
     return None
+
+
+def follows_per_follower(profile_info: Mapping[str, Any]) -> Optional[float]:
+    """Accounts followed per follower, the sign of a profile that follows back. None when a counter
+    was not read. A profile without followers counts as having one."""
+    followers, following = profile_info.get('followers_count'), profile_info.get('following_count')
+    if followers is None or following is None:
+        return None
+    return following / max(1, followers)
+
+
+def deserves_a_follow(profile_info: Mapping[str, Any], criteria: Mapping[str, Any]) -> bool:
+    """Whether the operator's `follow_min_follows_per_follower` lets this profile be followed.
+
+    0 or absent asks nothing. A counter not read gives no ratio: no follow, since the bound the
+    operator set cannot be checked."""
+    floor = criteria.get('follow_min_follows_per_follower')
+    if not floor:
+        return True
+    ratio = follows_per_follower(profile_info)
+    return ratio is not None and ratio >= floor
 
 
 def create_profile_filter(criteria: Mapping[str, Any]) -> Callable[[Mapping[str, Any]], Dict[str, Any]]:
@@ -207,6 +229,17 @@ def _apply_basic_filters(
             'suitable': False,
             'reasons': [f'Too many following ({following} > {max_following})'],
             'category': 'high_following',
+            'score': 0
+        })
+        return result
+
+    min_ratio = criteria.get('min_follows_per_follower')
+    ratio = follows_per_follower(profile_info) if min_ratio else None
+    if min_ratio and ratio is not None and ratio < min_ratio:
+        result.update({
+            'suitable': False,
+            'reasons': [f'Follows too few accounts for its followers ({ratio:.2f} < {min_ratio})'],
+            'category': 'low_follows_per_follower',
             'score': 0
         })
         return result
