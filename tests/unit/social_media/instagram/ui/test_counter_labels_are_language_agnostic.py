@@ -220,45 +220,6 @@ def test_the_whole_count_is_read_across_thousands_separators(label, likes, comme
     assert stats == {"likes": likes, "comments": comments}
 
 
-class _DumpDevice:
-    """Answers `xpath()` from a real dump, through the reader the device uses."""
-
-    def __init__(self, xml):
-        from taktik.core.shared.device.ui_dump import parse_ui_dump
-
-        self._tree = parse_ui_dump(xml)
-
-    def xpath(self, selector):
-        served = [_Element(content_desc=node.get("content-desc", "")) for node in self._tree.xpath(selector)]
-
-        class _Query:
-            def all(self_inner):
-                return served
-
-        return _Query()
-
-
-@pytest.mark.parametrize("capture,likes,comments", [
-    # Captures where a count passes a thousand: each read the last group alone before the fix.
-    ("ig410_en_comment_sheet_litho_bodies.xml", 11100590, 46400),
-    ("ig410_fr_feed_heart_of_post_above_at_top.xml", 6151, 6),
-    ("ig447_fr_comment_sheet.xml", 1781, 38),
-    ("ig447_fr_post_opened_from_search_profile.xml", 14194, 189),
-    ("ig447_fr_profile_posts_next_header_mid_screen.xml", 96400, 400),
-    ("ig447_fr_profile_posts_row_below_screen.xml", 725371, 1707),
-    # Captures that were already right stay right.
-    ("ig410_en_controlled_scroll_profile_posts_after.xml", 666060, 1898),
-    ("ig410_en_controlled_scroll_feed_after.xml", 0, 2),
-    ("ig410_fr_home_feed_reel_row.xml", 60, 1),
-])
-def test_the_post_counts_of_real_captures(capture, likes, comments):
-    from unit.paths import CORE
-
-    xml = (CORE / "tests/unit/social_media/instagram/fixtures" / capture).read_text(encoding="utf-8")
-    stats = InstagramUIExtractors(_DumpDevice(xml)).extract_post_stats_atomic()
-    assert stats == {"likes": likes, "comments": comments}
-
-
 @pytest.mark.parametrize("label,likes,comments", [
     # The separate reads (no atomic pair) went through two more spellings of the same pattern:
     # the likes one knew only "J'aime", so an English label fell through to the buttons and

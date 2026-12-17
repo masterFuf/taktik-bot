@@ -198,6 +198,10 @@ class FeedScrollSelectors:
                                                         # author + publish date for free, no gesture
     buttons_row_id: str = "row_feed_view_group_buttons" # like/comment/share/save row (post bottom edge)
     like_button_id: str = "row_feed_button_like"        # engagement bar = proof the post was fully seen
+    comment_button_id: str = "row_feed_button_comment"  # the bubble of that row
+    # The media of a post whose description spells its counts ("..., 14 260 J'aime, 190 commentaires").
+    media_label_ids: tuple = ("row_feed_photo_imageview", "carousel_video_media_group",
+                              "carousel_media_group", "carousel_image")
     action_bar_id: str = "main_feed_action_bar"         # top bar of the feed (only present at the top)
     # The RecyclerView of the post rows (android:id/list). Its top edge is where a header starts to
     # hide: the status bar on the home feed, the fixed title bar in a profile's post list (231 px on

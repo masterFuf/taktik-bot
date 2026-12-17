@@ -23,7 +23,12 @@ import random
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, cast
 
 from taktik.core.social_media.instagram.ui.caption_hygiene import clean_post_caption
-from taktik.core.social_media.instagram.ui.extractors import count_from_counter_label, username_from_author_header
+from taktik.core.social_media.instagram.ui.extractors import (
+    comments_from_media_label,
+    count_from_counter_label,
+    likes_from_media_label,
+    username_from_author_header,
+)
 from taktik.core.social_media.instagram.ui.labels import is_liked_heart
 from taktik.core.social_media.instagram.ui.selectors.surfaces.feed import FEED_SCROLL_SELECTORS as FS
 from taktik.core.shared.behavior.dwell import content_dwell, caption_prose_chars, MIN_DWELL_S
@@ -1039,8 +1044,7 @@ class PostReadingMixin:
         root = root if root is not None else self._dump_root()
         if root is None:
             return None
-        list_ids = (FS.profile_header_id, FS.buttons_row_id, FS.like_button_id)
-        if not any(node.get("resource-id", "").rsplit("/", 1)[-1] in list_ids for node in root.iter()):
+        if not self._shows_post_list(root):
             return {"list": False}
         window = self._framed_window(root)
         if window is None or window["heart_bounds"] is None:
@@ -1058,6 +1062,82 @@ class PostReadingMixin:
             "heart": window["heart_bounds"],
             "liked": window["heart_liked"],
         }
+
+    def framed_post_counts(self, root=None) -> Optional[Dict[str, Optional[int]]]:
+        """{likes, comments} of the framed post of a list of posts, from one dump; None off a list
+        (the full-screen Reel viewer) or when the screen cannot be read.
+
+        Both come from the framed post's own window, never from its neighbours: the first media of
+        the screen is often the post above's. The description of its media gives the exact numbers
+        ("14 260 J'aime"); its button row, rounded ("14,2 K"), answers what that description does
+        not say. In the row a number belongs to the icon on its left: the row also counts the
+        reposts and the shares, often more numerous than the comments, so no order of size tells
+        them apart.
+
+        `likes` is None when the post shows none (it hides them, or has none); `comments` is 0 when
+        the post shows none, None when neither its media nor its row is on screen. Reads only: a
+        row under the bottom of the list is not brought up. With no header framed (it scrolled off
+        the top), the only row of the screen is the post's; of two, neither can be told."""
+        root = root if root is not None else self._dump_root()
+        if root is None or not self._shows_post_list(root):
+            return None
+        window = self._framed_window(root)
+        if window is not None:
+            row_bounds = window["buttons_bounds"]
+            media_zone = (window["header_bounds"][1], row_bounds[1] if row_bounds else window["window_bottom"])
+        else:
+            rows = self._scan_post_rows(root)["buttons"]
+            if len(rows) > 1:
+                return {"likes": None, "comments": None}
+            row_bounds = rows[0] if rows else None
+            media_zone = (0, row_bounds[1] if row_bounds else int(self.screen_height))
+
+        likes, comments, media_read = None, None, False
+        label = self._media_label_in(root, media_zone)
+        if label is not None:
+            media_read = True
+            # "0 likes" there is no measure: captures show it over a row that counts 13 or 25.
+            likes, comments = likes_from_media_label(label) or None, comments_from_media_label(label)
+        if row_bounds is not None:
+            likes = likes if likes is not None else self._row_count(root, row_bounds, FS.like_button_id)
+            comments = comments if comments is not None else self._row_count(root, row_bounds, FS.comment_button_id)
+        if comments is None and (media_read or row_bounds is not None):
+            comments = 0
+        return {"likes": likes, "comments": comments}
+
+    @staticmethod
+    def _shows_post_list(root) -> bool:
+        """Whether the screen is a list of posts (the feed, a profile's or a hashtag's posts)."""
+        list_ids = (FS.profile_header_id, FS.buttons_row_id, FS.like_button_id)
+        return any(node.get("resource-id", "").rsplit("/", 1)[-1] in list_ids for node in root.iter())
+
+    def _media_label_in(self, root, zone: tuple) -> Optional[str]:
+        """The description carrying a count of the media whose middle lies between the two heights
+        of `zone`; None when there is none."""
+        for node in root.iter():
+            if node.get("resource-id", "").rsplit("/", 1)[-1] not in FS.media_label_ids:
+                continue
+            label, bounds = node.get("content-desc") or "", self._node_bounds(node)
+            if not bounds or not zone[0] < (bounds[1] + bounds[3]) / 2 < zone[1]:
+                continue
+            if likes_from_media_label(label) is not None or comments_from_media_label(label) is not None:
+                return label
+        return None
+
+    def _row_count(self, root, row_bounds: tuple, icon_id: str) -> Optional[int]:
+        """The number written right after the icon `icon_id` in the button row at `row_bounds`;
+        None when another icon, or nothing, follows it."""
+        for row in root.iter():
+            if (row.get("resource-id", "").rsplit("/", 1)[-1] != FS.buttons_row_id
+                    or self._node_bounds(row) != row_bounds):
+                continue
+            cells = list(row)
+            for icon, after in zip(cells, cells[1:]):
+                if any(node.get("resource-id", "").rsplit("/", 1)[-1] == icon_id for node in icon.iter()):
+                    if after.tag != FS.counter_button_class:
+                        return None
+                    return count_from_counter_label((after.get("text") or "").strip())
+        return None
 
     def show_framed_post_buttons(self) -> Dict[str, Any]:
         """Bring the framed post's button row on screen when its media is but the row runs under
