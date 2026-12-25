@@ -121,6 +121,13 @@ STATUS_EVENT = Event(
             "`session_stop` names them; empty when the sentence names none.",
             optional=True,
         ),
+        Field(
+            "confirmed",
+            "bool",
+            "On `completed`: whether the phone showed the end of the upload; false, it was shared and nothing "
+            "proved its end. Only the Instagram publication sends it.",
+            optional=True,
+        ),
     ),
 )
 

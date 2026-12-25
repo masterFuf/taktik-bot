@@ -18,7 +18,7 @@ from taktik.core.shared.device.connection import ConnectionService
 from taktik.core.shared.diagnostics.run_halt import RunRefused
 from bridges.common.network import send_run_refusal
 from bridges.common.signal_handler import setup_signal_handlers
-from bridges.instagram.common.ipc import _ipc, send_error, send_log, send_status
+from bridges.instagram.common.ipc import _ipc, send_error, send_log, send_message, send_status
 
 
 class DeviceConnectionFailed(RuntimeError):
@@ -86,7 +86,8 @@ class InstagramPublishBridge:
             self._disconnect()
 
         if result.get("success"):
-            send_status("completed", result.get("message", "Published"))
+            send_message("status", status="completed", message=result.get("message", "Published"),
+                         confirmed=bool(result.get("confirmed")))
             return 0
         send_error(result.get("message", "Publish failed"), result.get("error_type"))
         return 1
