@@ -97,8 +97,10 @@ def wait_upload_finished(a, p):
     """Publish gate: after the share of a post, reel or carousel, wait for Instagram's upload
     indicator (feed pending row, Reels snackbar) to come and go
     (InstagramPostWorkflow._wait_for_upload_confirmation). Its verdict alone deletes the pushed
-    media. Reads only. Param: timeout (seconds, default 180)."""
-    ok = _post_workflow(a)._wait_for_upload_confirmation(timeout=_timeout(p, 180.0))
+    media. Reads only. Param: timeout (seconds, default 1800, the wait of a publication)."""
+    from taktik.core.social_media.instagram.workflows.publish.post_workflow import UPLOAD_LONGEST_S
+
+    ok = _post_workflow(a)._wait_for_upload_confirmation(timeout=_timeout(p, UPLOAD_LONGEST_S))
     return {"success": bool(ok), "message": f"upload finished on screen={ok}"}
 
 
