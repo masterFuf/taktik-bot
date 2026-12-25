@@ -90,7 +90,7 @@ def _quick(monkeypatch):
 def test_the_camera_prompt_over_the_editor_is_answered_only_this_time_and_the_caption_screen_reached():
     phone = _Phone()
     workflow = InstagramPostWorkflow(phone, "lab", package_name=PKG, log=lambda *_a: None, status=lambda *_a: None)
-    assert workflow._advance_to_composer() is True
+    assert workflow._advance_to_composer() is None
     assert phone.screen == "composer"
     assert "permission_allow_one_time_button" in phone.tapped
     assert workflow.permission_prompts_answered == 1

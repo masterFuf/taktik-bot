@@ -8,15 +8,16 @@ The flow reproduces, step by step, the sequence validated through the diagnostic
 
   1. push the file and index it in the media store
   2. launch the app, clone-aware, match the selectors to it (its installed version, its package, the
-     app language), and come back to the feed
+     app language), and come back to the feed; restart the app when it does not get there
   3. open the creation screen; when it opens the camera (story), answer Android's camera and
      microphone prompts "Only this time", never a lasting grant
   4. close the draft modal when present, optional
   5. select the first media of the gallery, the most recent being the pushed one
-  6. tap next until the composer screen, recognised by its caption field
+  6. tap next until the composer screen, recognised by its caption field; a promotional sheet laid
+     over the video editor is closed first, its action never tapped
   7. type the caption and the hashtags
   8. Tape "Share".
-  9. wait for the composer to close, which commits the share
+  9. wait for the composer to close, Instagram still on screen, which commits the share
  10. wait for Instagram to finish uploading; once that is seen on screen, delete the pushed media
 
 The story has its own tail: the editor's "Your story" button, reached past Instagram's information
@@ -41,6 +42,8 @@ from taktik.core.clone import get_active_package
 from taktik.core.database.account_health import witness_for
 from taktik.core.shared.diagnostics import run_halt
 from taktik.core.shared.diagnostics.action_block import look_for_action_block
+from taktik.core.shared.diagnostics.foreground_guard import paquet_etranger
+from taktik.core.shared.diagnostics.screen_snapshot import capture_screen_snapshot
 from taktik.core.shared.device.media_store import (
     delete_pushed_media,
     purge_pushed_media,
@@ -53,9 +56,13 @@ from taktik.core.social_media.instagram.actions.atomic.interaction.information_w
     InformationWindows,
     acknowledge_information_windows,
 )
+from taktik.core.social_media.instagram.ui.selectors.shell.popups import POPUP_SELECTORS
 from taktik.core.social_media.instagram.ui.selectors.surfaces.content_creation import (
     CONTENT_CREATION_SELECTORS as CC,
 )
+
+# How long a window is given to come up over the screen that Next is about to leave.
+_EDITOR_WINDOW_WAIT_S = 3.0
 
 
 # ---------------------------------------------------------------------------
@@ -229,12 +236,23 @@ class InstagramPostWorkflow:
         self._status("navigating", "Opening Instagram...")
         self._launch_app()
         self._match_selectors_to_the_app()
-        try:
-            if not self._a["nav"].navigate_to_home():
-                self._log("warning", "navigate_to_home returned False (continuing)")
-        except Exception as e:
-            self._log("warning", f"navigate_to_home raised (non-fatal): {e}")
+        if not self._reach_home():
+            # A publication that failed leaves Instagram on the video editor, and Back does not
+            # leave it: opened again as it was, the next publication never found Create. Not
+            # restarted when home is reached: a restart would cut an upload still running.
+            self._log("warning", "Home not reached from the screen Instagram was left on: restarting it")
+            self._stop_app()
+            self._launch_app()
+            if not self._reach_home():
+                self._log("warning", "Home not reached after the restart (continuing)")
         time.sleep(1.0)
+
+    def _reach_home(self) -> bool:
+        try:
+            return bool(self._a["nav"].navigate_to_home())
+        except Exception as e:
+            self._log("warning", f"navigate_to_home raised: {e}")
+            return False
 
     def _match_selectors_to_the_app(self) -> None:
         """The start step the automation and the scraping take after their restart: the launched
@@ -338,8 +356,9 @@ class InstagramPostWorkflow:
     def _compose_and_share(self, caption: str, hashtags: List[str], stop_before_share: bool = False) -> dict:
         # Next-loop to the caption composer
         self._status("navigating", "Navigating to caption screen...")
-        if not self._advance_to_composer():
-            return self._error("composer_not_reached", "Caption screen was not reached")
+        err = self._advance_to_composer()
+        if err:
+            return err
 
         # Caption + hashtags
         full_caption = self._build_caption(caption, hashtags)
@@ -369,24 +388,35 @@ class InstagramPostWorkflow:
             if not self._tap(CC.share_button_xpaths(), timeout=6):
                 return self._error("share_not_found", "Share button not found")
 
-        committed = self._wait_for_publish_commit()
+        verdict = self._wait_for_publish_commit()
         # The one look after a write: a refused publication is not a timeout.
         if look_for_action_block(self._block_detector(), after="publish"):
             return self._error("action_blocked", "Instagram refuses the publication (Try again later)")
-        if not committed:
+        if verdict == "not_committed":
+            self._keep_screen("publish_not_committed")
             return self._error(
                 "publish_not_committed",
-                "Instagram did not appear to finish publishing before timeout",
+                "The caption screen is still open after Share: Instagram did not share it",
+            )
+        if verdict == "unseen":
+            self._keep_screen("publish_unverified")
+            return self._error(
+                "publish_unverified",
+                "Share was tapped, then Instagram was no longer on screen: look at the profile before "
+                "publishing again",
             )
 
         label = self.post_type
-        confirmed = self._wait_for_upload_confirmation()
-        if not confirmed:
-            self._log("warning", f"Instagram {label}: upload end not seen on screen, pushed media kept")
-        self._status("success", f"{label} published successfully")
-        self._log("info", f"Instagram {label} published")
-        return {"success": True, "message": f"{label} published successfully", "error_type": None,
-                "confirmed": confirmed}
+        if self._wait_for_upload_confirmation():
+            self._status("success", f"{label} published successfully")
+            self._log("info", f"Instagram {label} published")
+            return {"success": True, "message": f"{label} published successfully", "error_type": None,
+                    "confirmed": True}
+        self._keep_screen("publish_not_confirmed")
+        self._log("warning", f"Instagram {label} shared; the end of its upload was not seen, pushed media kept")
+        self._status("success", f"{label} shared (not confirmed on screen)")
+        return {"success": True, "message": f"{label} shared (not confirmed on screen)", "error_type": None,
+                "confirmed": False}
 
     def _publish_story(self, stop_before_share: bool = False) -> dict:
         """Story flow: enter (create '+' STORY tab OR feed tray) -> gallery -> select ->
@@ -471,8 +501,9 @@ class InstagramPostWorkflow:
         )
 
     def _acknowledge_information_windows(self, unless_on_screen=(), wait_s: float = 6.0) -> InformationWindows:
-        """Close Instagram's information windows through their acknowledgement ("OK"), never a
-        settings action. Stops waiting as soon as `unless_on_screen` shows: nothing touched then."""
+        """Close Instagram's information windows without accepting what they offer (their "OK", or
+        the area above a sheet). Stops waiting as soon as `unless_on_screen` shows: nothing touched
+        then."""
         outcome = acknowledge_information_windows(
             self._a["click"].device,
             unless_on_screen=unless_on_screen,
@@ -485,32 +516,47 @@ class InstagramPostWorkflow:
     def _information_window_error(self, windows: InformationWindows) -> dict:
         return self._error(
             "information_window_unanswered",
-            f"Instagram window left on screen, its primary action does not acknowledge: {windows.left_on_screen}",
+            f"Instagram window left on screen: {windows.left_on_screen}",
         )
 
     # ------------------------------------------------------------------
     # Stage helpers
     # ------------------------------------------------------------------
 
-    def _advance_to_composer(self, max_taps: int = 3) -> bool:
-        """Tap Next (dismissing optional OK modals) until the caption field appears.
+    def _advance_to_composer(self, max_taps: int = 3) -> Optional[dict]:
+        """Tap Next (dismissing optional OK modals) until the caption field appears. Returns an
+        error dict on failure, else None.
 
         The video editor Next opens asks Android for the camera when this app session holds no
         grant (Pixel 3a, Instagram 410, 2026-09-28: the prompt over "Edit video" after the gallery's
-        Next): answered "Only this time" before the next tap, as when creation opens."""
+        Next): answered "Only this time" before the next tap, as when creation opens.
+
+        Instagram also lays a promotional sheet over that editor ("Edits", Pixel 3 and C57S): Next
+        stays in the tree under the sheet's "Get App". The sheet is closed first, and a Next that a
+        sheet covers is never tapped, whenever the sheet comes up."""
         composer = CC.composer_xpaths()
-        next_selectors = CC.next_button_xpaths()
         for _ in range(max_taps):
             if self._a["click"]._is_element_present(composer):
-                return True
-            if self._answer_permission_prompts():
-                return False
+                return None
+            err = self._answer_permission_prompts()
+            if err:
+                return err
+            windows = self._acknowledge_information_windows(composer, wait_s=_EDITOR_WINDOW_WAIT_S)
+            if not windows.ok:
+                return self._information_window_error(windows)
             # Optional post-selection modal ("OK")
             self._tap(CC.post_selection_ok_xpaths(), timeout=1)
-            if not self._tap(next_selectors, timeout=4):
-                self._log("debug", "No Next button on this screen")
+            if not self._tap(CC.next_button_xpaths(), timeout=4, keep_out=[POPUP_SELECTORS.promo_sheet]):
+                self._log("debug", "No Next button to tap on this screen")
             time.sleep(1.0)
-        return self._a["click"]._is_element_present(composer)
+        if self._a["click"]._is_element_present(composer):
+            return None
+        elsewhere = self._app_in_front_of_instagram()
+        return self._error(
+            "composer_not_reached",
+            f"Caption screen was not reached: {elsewhere} is on screen, not Instagram" if elsewhere
+            else "Caption screen was not reached",
+        )
 
     def _ensure_gallery_open(self) -> None:
         """If the create flow landed on the camera, open the gallery picker."""
@@ -530,7 +576,8 @@ class InstagramPostWorkflow:
         try:
             # clear_first: the composer can restore a previous draft caption; clearing
             # avoids appending a duplicate.
-            typed = bool(self._a["kb"].type_text(text, clear_first=True, human_typing=True))
+            typed = bool(self._a["kb"].type_text(self._with_last_tag_closed(text), clear_first=True,
+                                                 human_typing=True))
         except Exception as e:
             self._log("warning", f"type_text failed: {e}")
             return False
@@ -542,6 +589,16 @@ class InstagramPostWorkflow:
         time.sleep(0.6)
         return typed
 
+    @staticmethod
+    def _with_last_tag_closed(text: str) -> str:
+        """The caption, a space added when it ends on a hashtag or a mention.
+
+        While the cursor is on one, Instagram lists its suggestions. Under a short caption the list
+        opens below; over a long one it opens above, on the editor's "OK": the tap took a suggestion
+        instead, and the editor stayed open (Pixel 3, Instagram 410). A space closes the list."""
+        words = text.split()
+        return f"{text} " if words and words[-1][0] in "#@" else text
+
     def _dismiss_keyboard(self) -> None:
         """Press back once to close the soft keyboard (fallback when OK is not found)."""
         try:
@@ -550,24 +607,35 @@ class InstagramPostWorkflow:
         except Exception as e:
             self._log("debug", f"keyboard dismiss skipped: {e}")
 
-    def _wait_for_publish_commit(self, timeout: float = 120.0) -> bool:
-        """Post, reel, carousel: the share is committed once the composer (caption field)
-        disappears. Not the story's verdict: its editor has no caption field."""
+    def _wait_for_publish_commit(self, timeout: float = 120.0, poll_s: float = 2.0) -> str:
+        """Post, reel, carousel: what the screen says once Share was tapped.
+
+        "shared": Instagram is on screen and its composer (the caption field) is gone.
+        "not_committed": the composer is still there at `timeout`, nothing was shared.
+        "unseen": the screen was not read, or another app stayed in front of Instagram: the share may
+        have gone through. Not the story's verdict: its editor has no caption field."""
         composer = CC.composer_xpaths()
-        start = time.time()
-        while time.time() - start < timeout:
-            if not self._a["click"]._is_element_present(composer):
-                # settle so an upload progress screen can take over
-                time.sleep(1.5)
-                return True
-            time.sleep(2.0)
-        return False
+        polls = max(1, int(timeout / poll_s))
+        deadline = time.monotonic() + timeout
+        composer_open = False
+        for _ in range(polls):
+            photo = self._photo()
+            if photo is not None:
+                composer_open = photo.exists(composer)
+                if not composer_open and not self._app_in_front_of_instagram():
+                    # settle so an upload progress screen can take over
+                    time.sleep(1.5)
+                    return "shared"
+            if time.monotonic() > deadline:
+                break
+            time.sleep(poll_s)
+        return "not_committed" if composer_open else "unseen"
 
     def _wait_for_upload_confirmation(self, timeout: float = 180.0, poll_s: float = 2.0,
                                       appear_s: float = 10.0) -> bool:
         """Post, reel, carousel: True once Instagram's upload indicator (the feed's pending row,
-        the Reels upload snackbar) was seen, then gone. Not seen within `appear_s`, or still up at
-        `timeout`: False, nothing proves the upload ended. Reads only."""
+        the Reels upload snackbar) was seen, then gone, Instagram still on screen. Not seen within
+        `appear_s`, or still up at `timeout`: False, nothing proves the upload ended. Reads only."""
         polls = max(1, int(timeout / poll_s))
         appear_polls = max(1, int(appear_s / poll_s))
         deadline = time.monotonic() + timeout
@@ -576,7 +644,7 @@ class InstagramPostWorkflow:
             photo = self._photo()
             if photo is not None and photo.exists(CC.pending_upload_xpaths()):
                 seen = True
-            elif seen and photo is not None:
+            elif seen and photo is not None and not self._app_in_front_of_instagram():
                 return True
             elif not seen and index + 1 >= appear_polls:
                 return False
@@ -648,6 +716,11 @@ class InstagramPostWorkflow:
             released = 0
         return {**result, "media_released": released}
 
+    def _keep_screen(self, moment: str) -> None:
+        """Keep what the phone shows when the end of a publication is not proved: the only witness of
+        a screen nobody has read yet."""
+        capture_screen_snapshot(self._a["click"].device, moment)
+
     def _photo(self):
         """One read of the screen (the facade's snapshot), or None when it cannot be read."""
         try:
@@ -674,8 +747,21 @@ class InstagramPostWorkflow:
             self._log("warning", f"App launch failed (non-fatal): {e}")
         time.sleep(3.0)
 
-    def _tap(self, selectors, timeout: float = 4.0) -> bool:
-        return bool(self._a["click"]._find_and_click(selectors, timeout=timeout))
+    def _stop_app(self) -> None:
+        try:
+            self.device.app_stop(self.package_name)
+        except Exception as e:
+            self._log("warning", f"App stop failed (non-fatal): {e}")
+        time.sleep(1.0)
+
+    def _tap(self, selectors, timeout: float = 4.0, keep_out: Optional[List[str]] = None) -> bool:
+        """`keep_out`: elements drawn over the target, that the tap must never land on."""
+        return bool(self._a["click"]._find_and_click(selectors, timeout=timeout, keep_out=keep_out))
+
+    def _app_in_front_of_instagram(self) -> Optional[str]:
+        """The package on screen when it is not an Instagram; None when it is one, or when the
+        phone does not say."""
+        return paquet_etranger(self.device, "instagram", force=True)
 
     def _present(self, selectors, timeout: float = 4.0) -> bool:
         """True if any selector is on screen, WITHOUT touching it.

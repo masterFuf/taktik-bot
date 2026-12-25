@@ -135,7 +135,7 @@ class Run(InstagramPostWorkflow):
         return True
 
     def _advance_to_composer(self, max_taps=3):
-        return True
+        return None
 
     def _fill_caption(self, text):
         return True
@@ -186,7 +186,7 @@ def test_the_media_go_once_the_pending_row_has_come_and_gone(deletions, post_typ
 
 
 def test_a_reel_is_confirmed_by_the_upload_snackbar(deletions):
-    workflow, result = _publish(Phone(REELS_UPLOADING, FEED), "reel")
+    workflow, result = _publish(Phone(REELS_UPLOADING, REELS_UPLOADING, FEED), "reel")
 
     assert result["confirmed"] is True
     assert deletions == [workflow._pushed_paths]
@@ -337,7 +337,7 @@ def adb(monkeypatch):
 
 
 def test_a_confirmed_publish_deletes_what_it_pushed_through_the_registry(adb):
-    workflow, result = _publish(Phone(PENDING_ROW, FEED), push_for_real=True)
+    workflow, result = _publish(Phone(PENDING_ROW, PENDING_ROW, FEED), push_for_real=True)
 
     assert result["confirmed"] is True
     assert workflow._pushed_paths == ["/sdcard/DCIM/Camera/IMG_20260926_101010.py"]

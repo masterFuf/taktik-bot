@@ -19,10 +19,17 @@ def _post_workflow(a):
 
 @action("publish.advance_to_composer")
 def advance_to_composer(a, p):
-    """Publish gate: advance from the gallery/editor to the composer screen
-    (InstagramPostWorkflow._advance_to_composer) — make-or-break of the publish flow."""
-    ok = _post_workflow(a)._advance_to_composer()
-    return {"success": bool(ok), "message": f"advanced to composer={ok}"}
+    """Publish gate: advance from the gallery/editor to the composer screen, a promotional sheet over
+    the video editor closed on the way, its action never tapped
+    (InstagramPostWorkflow._advance_to_composer): make-or-break of the publish flow."""
+    workflow = _post_workflow(a)
+    err = workflow._advance_to_composer()
+    closed = workflow.information_windows_acknowledged
+    if err:
+        return {"success": False, "message": err["message"],
+                "details": {"windows_closed": closed, "error_type": err["error_type"]}}
+    return {"success": True, "message": f"composer reached, windows closed on the way: {closed}",
+            "details": {"windows_closed": closed}}
 
 
 @action("publish.answer_permission_prompts")
@@ -41,9 +48,10 @@ def answer_permission_prompts(a, p):
 
 @action("publish.dismiss_story_promo")
 def dismiss_story_promo(a, p):
-    """Publish gate: close Instagram's information window over the story editor through its
-    acknowledgement ("OK"), never "View settings" (InstagramPostWorkflow._acknowledge_information_windows,
-    the step run before "Your story"). No window, or the button already showing: nothing tapped."""
+    """Publish gate: close Instagram's information window over the story or the video editor without
+    accepting what it offers: the "OK" of a promo dialog, never "View settings"; the area above a
+    promotional sheet, never its action (InstagramPostWorkflow._acknowledge_information_windows, run
+    before "Your story" and before Next). No window, or "Your story" already showing: nothing tapped."""
     from taktik.core.social_media.instagram.ui.selectors.surfaces.content_creation import (
         CONTENT_CREATION_SELECTORS as CC,
     )
@@ -75,11 +83,13 @@ def _timeout(p, default: float) -> float:
 
 @action("publish.wait_publish_commit")
 def wait_publish_commit(a, p):
-    """Publish gate: wait for the composer to close after "Share", the share verdict of a post,
-    reel or carousel (InstagramPostWorkflow._wait_for_publish_commit). Not the story's: see
-    `publish.wait_story_published`. Param: timeout (seconds, default 120)."""
-    ok = _post_workflow(a)._wait_for_publish_commit(timeout=_timeout(p, 120.0))
-    return {"success": bool(ok), "message": f"publish committed={ok}"}
+    """Publish gate: the share verdict of a post, reel or carousel after "Share"
+    (InstagramPostWorkflow._wait_for_publish_commit): "shared" once the composer closed with Instagram
+    still on screen, "not_committed" when it stays open, "unseen" when Instagram is no longer on
+    screen. Not the story's: see `publish.wait_story_published`. Param: timeout (seconds, default 120)."""
+    verdict = _post_workflow(a)._wait_for_publish_commit(timeout=_timeout(p, 120.0))
+    return {"success": verdict == "shared", "message": f"publish verdict: {verdict}",
+            "details": {"verdict": verdict}}
 
 
 @action("publish.wait_upload_finished")
