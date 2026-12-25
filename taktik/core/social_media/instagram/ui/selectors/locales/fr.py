@@ -695,6 +695,10 @@ STRINGS: Dict[str, List[str]] = {
         # the one of the other popups.
         "//*[contains(@resource-id, \"igds_headline_secondary_action_text_button\")][@content-desc=\"Pas maintenant\"]",
     ],
+    # Bare LABEL: the area above a bottom sheet, which closes it (IG 410, video editor).
+    "popup.sheet_close_labels": [
+        "Fermer le module",
+    ],
     "popup.review_account_cancel_button": [
         "//android.widget.Button[@text=\"Annuler\"]",
         "//android.widget.TextView[@text=\"Annuler\"]",

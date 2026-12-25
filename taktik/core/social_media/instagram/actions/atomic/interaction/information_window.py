@@ -1,21 +1,26 @@
-"""Instagram information windows: acknowledged, never answered.
+"""Instagram information windows: acknowledged or closed, never answered.
 
-Instagram announces a feature in a promo dialog laid over the screen: an image, a headline, a
-body, a primary action and sometimes a secondary one. On the story editor (IG 410.0.0.53.71,
-English), "Your stories can now reach more people" covered the "Your story" button and the publish
-stopped on `share_not_found`; once closed with "OK", the same flow published.
+Instagram announces a feature in a window laid over the screen. Two shapes are known, both read on
+real dumps of IG 410.0.0.53.71:
 
-A window is recognised by its whole promo structure, and closed through its primary action only
-when that action acknowledges ("OK"): an acknowledgement changes no setting. The secondary action
-("View settings") is never tapped. A promo whose primary action is anything else is left on screen
-and reported: the `igds_headline_*` ids are a generic chassis, and a button that accepts something
-must not be pressed on the strength of its ids.
+- the promo dialog: an image, a headline, a body, a primary action and sometimes a secondary one.
+  On the story editor (English), "Your stories can now reach more people" covered the "Your story"
+  button and the publish stopped on `share_not_found`. It is closed through its primary action,
+  only when that action acknowledges ("OK"): an acknowledgement changes no setting. The secondary
+  action ("View settings") is never tapped.
+- the promotional sheet: a bottom sheet with one action. On the video editor, "Level up your videos
+  with Edits" offers "Get App", drawn exactly over the editor's Next, which stays in the tree: the
+  tap meant for Next opened the Play Store and the publish stopped on `composer_not_reached`. It is
+  closed by the area above it; its action is never tapped.
+
+A window whose way out is not known is left on screen and reported: the `igds_*` ids are a generic
+chassis, and a button that accepts something must not be pressed on the strength of its ids.
 """
 
 import random
 import time
 from dataclasses import dataclass
-from typing import Callable, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from loguru import logger
 
@@ -32,13 +37,25 @@ _NEXT_WINDOW_WAIT_S = 1.5
 class InformationWindows:
     """What `acknowledge_information_windows` did."""
 
+    # Windows closed, by their acknowledgement or by the area above the sheet.
     acknowledged: int = 0
-    # Headline of a window left on screen (primary action not an acknowledgement, or tap failed).
+    # Headline of a window left on screen (no known way out, or the tap did not close it).
     left_on_screen: str = ""
 
     @property
     def ok(self) -> bool:
         return not self.left_on_screen
+
+
+@dataclass(frozen=True)
+class _Window:
+    """A window read on one photo of the screen."""
+
+    headline: str
+    # The element that closes it without accepting anything; None when it shows none.
+    way_out: Optional[Any]
+    # How it closes, for the logs.
+    closing: str
 
 
 def acknowledge_information_windows(
@@ -50,7 +67,7 @@ def acknowledge_information_windows(
     max_windows: int = 2,
     log: Optional[Callable[[str, str], None]] = None,
 ) -> InformationWindows:
-    """Close the information windows on screen through their acknowledgement ("OK").
+    """Close the information windows on screen without accepting what they offer.
 
     Waits up to `wait_s` for a window; stops waiting as soon as `unless_on_screen` shows (what the
     caller is after), and touches nothing then. At most `max_windows` taps.
@@ -58,34 +75,57 @@ def acknowledge_information_windows(
     """
     facade = as_device_facade(device, DeviceFacade)
     say = log or _log_to_logger
-    sel = POPUP_SELECTORS
     wanted = [unless_on_screen] if isinstance(unless_on_screen, str) else list(unless_on_screen)
     acknowledged = 0
+    still_there = ""
     for _ in range(max_windows):
         photo = facade.wait_for_snapshot(
-            lambda p: p.exists(sel.information_window) or bool(wanted and p.exists(wanted)),
+            lambda p: _window_on(p) is not None or bool(wanted and p.exists(wanted)),
             wait_s,
         )
-        if photo is None or not photo.exists(sel.information_window):
+        window = _window_on(photo) if photo is not None else None
+        if window is None:
             return InformationWindows(acknowledged)
-        headline = _headline(photo)
-        button = photo.first(sel.information_window_acknowledgement)
-        if button is None or not button.bounds:
-            say("warning", f"Information window left on screen, its primary action does not acknowledge: {headline}")
-            return InformationWindows(acknowledged, headline)
+        if window.way_out is None or not window.way_out.bounds:
+            say("warning", f"Information window left on screen, no known way out: {window.headline}")
+            return InformationWindows(acknowledged, window.headline)
         _reading_pause()
-        if not facade.human_tap(button.bounds):
-            return InformationWindows(acknowledged, headline)
-        acknowledged += 1
-        say("info", f"Information window acknowledged (OK): {headline}")
+        if not facade.human_tap(window.way_out.bounds):
+            return InformationWindows(acknowledged, window.headline)
         facade.invalidate_snapshot()
-        facade.wait_for_snapshot(lambda p: not p.exists(sel.information_window), settle_s)
+        headline = window.headline
+        if facade.wait_for_snapshot(lambda p: not _shows(p, headline), settle_s) is None:
+            still_there = headline
+            say("warning", f"Information window still on screen after the tap: {still_there}")
+        else:
+            still_there = ""
+            acknowledged += 1
+            say("info", f"Information window {window.closing}: {window.headline}")
         wait_s = _NEXT_WINDOW_WAIT_S
-    return InformationWindows(acknowledged)
+    return InformationWindows(acknowledged, still_there)
 
 
-def _headline(photo) -> str:
-    node = photo.first(POPUP_SELECTORS.information_window_headline)
+def _window_on(photo) -> Optional[_Window]:
+    """The information window on this photo of the screen, None when it shows none."""
+    sel = POPUP_SELECTORS
+    if photo.exists(sel.information_window):
+        return _Window(headline=_text_of(photo, sel.information_window_headline),
+                       way_out=photo.first(sel.information_window_acknowledgement),
+                       closing="acknowledged (OK)")
+    if photo.exists(sel.promo_sheet):
+        return _Window(headline=_text_of(photo, sel.promo_sheet_headline),
+                       way_out=photo.first(sel.promo_sheet_close),
+                       closing="closed without its action")
+    return None
+
+
+def _shows(photo, headline: str) -> bool:
+    window = _window_on(photo)
+    return window is not None and window.headline == headline
+
+
+def _text_of(photo, selector: str) -> str:
+    node = photo.first(selector)
     return (node.text if node is not None else "") or "untitled"
 
 
