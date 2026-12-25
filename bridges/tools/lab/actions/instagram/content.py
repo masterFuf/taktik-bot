@@ -6,6 +6,9 @@ Steps of `InstagramPostWorkflow`, the one publishing workflow (desktop publish b
 """
 
 from bridges.tools.lab.actions.instagram import action
+from taktik.core.social_media.instagram.ui.selectors.surfaces.content_creation import (
+    CONTENT_CREATION_SELECTORS as CC,
+)
 
 
 def _post_workflow(a):
@@ -52,10 +55,6 @@ def dismiss_story_promo(a, p):
     accepting what it offers: the "OK" of a promo dialog, never "View settings"; the area above a
     promotional sheet, never its action (InstagramPostWorkflow._acknowledge_information_windows, run
     before "Your story" and before Next). No window, or "Your story" already showing: nothing tapped."""
-    from taktik.core.social_media.instagram.ui.selectors.surfaces.content_creation import (
-        CONTENT_CREATION_SELECTORS as CC,
-    )
-
     workflow = _post_workflow(a)
     windows = workflow._acknowledge_information_windows(CC.story_publish_xpaths())
     if not windows.ok:
@@ -90,6 +89,32 @@ def wait_publish_commit(a, p):
     verdict = _post_workflow(a)._wait_for_publish_commit(timeout=_timeout(p, 120.0))
     return {"success": verdict == "shared", "message": f"publish verdict: {verdict}",
             "details": {"verdict": verdict}}
+
+
+@action("publish.show_media_whole")
+def show_media_whole(a, p):
+    """Publish gate: on the gallery of a post, before multi-select, take the previewed media out of
+    the square Instagram crops it to (InstagramPostWorkflow._show_media_whole). The button gives no
+    state and goes back and forth: run it once per opening of the gallery. No button (a video, a
+    media already in multi-select): nothing tapped."""
+    workflow = _post_workflow(a)
+    drawn = workflow._present(CC.crop_toggle_xpath(), timeout=3)
+    workflow._show_media_whole()
+    return {"success": True, "message": "media shown whole" if drawn else "no crop button",
+            "details": {"button_found": drawn}}
+
+
+@action("publish.select_carousel")
+def select_carousel(a, p):
+    """Publish gate: from the gallery of a post, select the N newest media as the pages of a carousel,
+    the oldest first, whole and not cropped, then read their numbers back
+    (InstagramPostWorkflow._select_carousel). Success only when the screen shows them all in order.
+    Param: count (default 2)."""
+    workflow = _post_workflow(a)
+    count = max(2, int(p.get("count") or 2))
+    complete = workflow._select_carousel(count)
+    return {"success": complete, "message": f"carousel of {count}: {'complete' if complete else 'not complete'}",
+            "details": {"count": count, "pages_by_grid_position": workflow._carousel_pages()}}
 
 
 @action("publish.wait_upload_finished")
