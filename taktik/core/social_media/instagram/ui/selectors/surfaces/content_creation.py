@@ -30,11 +30,23 @@ class ContentCreationSelectors:
     gallery_grid_item_selection_circle: str = 'com.instagram.android:id/gallery_grid_item_selection_circle'
     # A thumbnail selection state is exposed in the content-desc, NOT through the
     # selection circle, which exists for every grid item in multi-select mode.
-    #   selectionne   -> "Selected media number N <type> thumbnail created on ..."
-    #   non selectionne -> "Unselected <type> thumbnail created on ..."
-    selected_media_content_desc: str = 'Selected media number'
+    #   selected     -> "Selected media number N <type> thumbnail created on ..."
+    #                   "Contenus multimédias sélectionnés : N Miniature de la photo du ..."
+    #   not selected -> "Unselected <type> thumbnail ...", "Désélectionné Miniature ..."
+    # N is the page of the carousel, in tap order.
+    @property
+    def selected_media_descriptions(self) -> List[str]:
+        return L("content_creation.selected_media_descriptions")
+
+    # The grid, and the camera tile it draws before the newest media: the only sign that the grid is
+    # at its top, where a position names a media.
+    gallery_grid_view: str = 'com.instagram.android:id/media_picker_grid_view'
+    gallery_camera_tile: str = 'com.instagram.android:id/gallery_picker_grid_item_container'
     gallery_preview_button: str = 'com.instagram.android:id/gallery_preview_button'
     multi_select_slide_button_alt: str = 'com.instagram.android:id/multi_select_slide_button_alt'
+    # Over the preview, gone in multi-select mode: from the square crop, back at every opening of
+    # the gallery, to the whole media. Its `checked` stays false in both states.
+    crop_toggle_button: str = 'com.instagram.android:id/croptype_toggle_button'
     view_group_class_name: str = "android.view.ViewGroup"
     
     # === Boutons de popup ===
@@ -237,20 +249,47 @@ class ContentCreationSelectors:
         """The Nth gallery thumbnail (1-based)."""
         return self._indexed_rid_xpath(self.gallery_grid_item, index)
 
+    def gallery_grid_view_xpath(self) -> str:
+        return self._rid_xpath(self.gallery_grid_view)
+
+    def gallery_camera_tile_xpath(self) -> str:
+        return self._rid_xpath(self.gallery_camera_tile)
+
+    def gallery_items_from_top_xpath(self) -> str:
+        """The thumbnails that follow the camera tile, newest first. Nothing when the grid is scrolled
+        past it: the first thumbnail on screen is then an older media."""
+        return (f'{self.gallery_camera_tile_xpath()}'
+                f'/following::*[contains(@resource-id, "{self.gallery_grid_item.split("/")[-1]}")]')
+
+    def gallery_item_from_top_xpath(self, index: int) -> str:
+        """The Nth newest media of the gallery (1-based), while the grid is at its top."""
+        return f'({self.gallery_items_from_top_xpath()})[{index}]'
+
     def selected_media_xpath(self) -> str:
         """All gallery thumbnails currently selected (carousel multi-select).
 
         Selection is read from the thumbnail content-desc ("Selected media number N")
         which is the only reliable per-item signal: the selection_circle view exists
         for every thumbnail in multi-select mode, so it cannot be counted."""
-        return f'//*[contains(@content-desc, "{self.selected_media_content_desc}")]'
+        return f'//*[{self._selected_media_predicate()}]'
+
+    def _selected_media_predicate(self) -> str:
+        return " or ".join(f'contains(@content-desc, "{text}")' for text in self.selected_media_descriptions)
+
+    def carousel_page_of(self, content_desc: Optional[str]) -> Optional[int]:
+        """The carousel page Instagram gave a gallery thumbnail, None when it is not selected."""
+        for text in self.selected_media_descriptions:
+            _before, label, after = (content_desc or "").partition(text)
+            if label:
+                return next((int(word) for word in after.split() if word.isdigit()), None)
+        return None
 
     def gallery_item_selected_xpath(self, index: int = 1) -> str:
         """The Nth gallery thumbnail, matched ONLY when it is currently selected.
 
         Used to skip an already-selected thumbnail (re-tapping deselects it)."""
         base = self._indexed_rid_xpath(self.gallery_grid_item, index)
-        return f'{base}[contains(@content-desc, "{self.selected_media_content_desc}")]'
+        return f'{base}[{self._selected_media_predicate()}]'
 
     def gallery_grid_xpaths(self) -> List[str]:
         """Presence probe for the gallery grid (any thumbnail visible)."""
@@ -261,6 +300,10 @@ class ContentCreationSelectors:
         return [self._rid_xpath(self.multi_select_slide_button_alt)] + self._text_xpaths(
             ["Select multiple", "Select multiple button", "Sélectionner plusieurs"]
         )
+
+    def crop_toggle_xpath(self) -> str:
+        """The button of the gallery preview that shows the media whole."""
+        return self._rid_xpath(self.crop_toggle_button)
 
     def post_tab_xpaths(self) -> List[str]:
         """POST destination tab (feed post / carousel)."""

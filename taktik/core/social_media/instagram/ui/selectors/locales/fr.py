@@ -176,6 +176,10 @@ STRINGS: Dict[str, List[str]] = {
     "content_creation.reel_draft_start_new_texts": [
         "Commencer une nouvelle vidéo",
     ],
+    # A thumbnail selected in the gallery, followed by its page in the carousel.
+    "content_creation.selected_media_descriptions": [
+        "Contenus multimédias sélectionnés",
+    ],
     # Bouton de publication de l'editeur de story. La cle existait vide, et `L()` ne retombe
     # PAS sur l'anglais quand la cle est presente : sur un device FR `_publish_story()` cherchait
     # donc dans une liste vide et echouait au dernier tap. Le noeud n'a pas de resource-id (dump

@@ -12,7 +12,9 @@ The flow reproduces, step by step, the sequence validated through the diagnostic
   3. open the creation screen; when it opens the camera (story), answer Android's camera and
      microphone prompts "Only this time", never a lasting grant
   4. close the draft modal when present, optional
-  5. select the first media of the gallery, the most recent being the pushed one
+  5. select the first media of the gallery, the most recent being the pushed one, and take it out of
+     the square Instagram crops it to; a carousel selects each of its pages, and goes on only when
+     the screen shows them all, numbered in the caller's order
   6. tap next until the composer screen, recognised by its caption field; a promotional sheet laid
      over the video editor is closed first, its action never tapped
   7. type the caption and the hashtags
@@ -33,13 +35,15 @@ The publish bridge is only an adapter
 from __future__ import annotations
 
 import os
+import random
 import time
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from loguru import logger
 
 from taktik.core.clone import get_active_package
 from taktik.core.database.account_health import witness_for
+from taktik.core.shared.behavior.gesture_primitives import human_drag_between_raw
 from taktik.core.shared.diagnostics import run_halt
 from taktik.core.shared.diagnostics.action_block import look_for_action_block
 from taktik.core.shared.diagnostics.foreground_guard import paquet_etranger
@@ -203,11 +207,14 @@ class InstagramPostWorkflow:
         self._status("selecting", "Selecting media from gallery...")
         if self.post_type == "carousel":
             if not self._select_carousel(len(media_paths)):
-                return self._error("gallery_item_not_found", "Could not select carousel media")
+                return self._error("gallery_item_not_found",
+                                   f"Could not select the {len(media_paths)} media of the carousel in their order")
         else:
             if not self._tap(CC.first_gallery_item_xpath(), timeout=6):
                 return self._error("gallery_item_not_found", "Could not select media from gallery")
             time.sleep(1.0)
+            if self.post_type == "post":
+                self._show_media_whole()
 
         # 5. Compose (Next-loop -> caption) and share
         return self._release_media_if_confirmed(self._compose_and_share(caption, hashtags, stop_before_share))
@@ -302,60 +309,117 @@ class InstagramPostWorkflow:
         self._ensure_gallery_open()
         return None
 
+    def _show_media_whole(self) -> None:
+        """Take the previewed media out of the square Instagram crops it to at every opening of the
+        gallery: a 4:5 page lost its top and its bottom. The button is not drawn for every media
+        (a video has none), and multi-select hides it."""
+        if not self._present(CC.crop_toggle_xpath(), timeout=3):
+            self._log("info", "No crop button on the preview, the media keeps Instagram's framing")
+            return
+        if self._tap(CC.crop_toggle_xpath(), timeout=2):
+            self._log("info", "The media is shown whole, out of the square crop")
+            time.sleep(0.8)
+
     def _select_carousel(self, count: int) -> bool:
-        """Enable multi-select and select exactly the first `count` gallery thumbnails.
+        """Select the `count` newest media of the gallery as the pages of the carousel, in the
+        caller's order. True only when the screen shows every one of them with its page number.
 
-        Three device-confirmed gotchas (Cartography Lab):
-          1. Enabling multi-select auto-selects the *previewed* thumbnail, which is NOT
-             always grid #1 — a stale preview from a previous session can be selected at
-             an arbitrary grid position. Relying on the grid index then mixes the wrong
-             media into the carousel and makes the preview jump between files.
-          2. Re-tapping a selected thumbnail DESELECTS it.
-          3. Instagram numbers the carousel in TAP ORDER, not in grid order, and the grid
-             is date-sorted DESCENDING — so grid #1 is the media pushed LAST. Tapping
-             1, 2, 3 therefore published the slides backwards (device report 2026-07-26:
-             slide-03, slide-02, slide-01). We walk the positions from `count` down to 1,
-             which taps the oldest of the freshly pushed media first and restores the
-             caller's order.
-        So we first clear any auto/stale selection, then tap grid[count..1] on a clean
-        slate. The grid is date-sorted descending, so positions 1..count are the freshest
-        media (= the ones just pushed). Finally we verify the live selected count."""
-        self._tap(CC.multi_select_xpaths(), timeout=4)
+        Read on phones:
+          1. Enabling multi-select selects the PREVIEWED thumbnail, not always the newest: the
+             selection is cleared before the walk.
+          2. Tapping the selected thumbnail in the preview deselects it.
+          3. Instagram numbers the pages in TAP ORDER and the grid is date-sorted DESCENDING, so
+             the first thumbnail is the media pushed LAST. Walking from `count` down to 1 taps
+             `media_paths[0]` first and makes it page 1.
+          4. The grid can scroll by a row after a tap, and the first thumbnail on screen is then an
+             older media: positions count from the camera tile, at the top of the grid."""
+        # Page 1 in the preview while the crop button is there: the whole carousel takes its format.
+        self._tap_gallery_item(count)
         time.sleep(0.6)
+        self._show_media_whole()
 
-        self._clear_gallery_selection()
-        # Reversed on purpose — see gotcha 3. `media_paths[0]` must be slide 1 of the carousel.
-        for i in range(count, 0, -1):
-            if self._tap(CC.gallery_item_xpath(i), timeout=4):
-                time.sleep(0.4)
-            else:
-                self._log("warning", f"Carousel item {i} not found")
+        for attempt in (1, 2):
+            self._tap(CC.multi_select_xpaths(), timeout=4)
+            time.sleep(0.6)
+            self._clear_gallery_selection()
+            for position in range(count, 0, -1):
+                if self._tap_gallery_item(position):
+                    time.sleep(0.4)
+                else:
+                    self._log("warning", f"Carousel item {position} not found")
+            if self._carousel_is_complete(count):
+                self._log("info", f"Carousel selection: {count}/{count} media, in order")
+                return True
+            if attempt == 1:
+                # Multi-select off, then on again above: only the previewed media stays selected.
+                self._tap(CC.multi_select_xpaths(), timeout=4)
+                time.sleep(0.6)
+        return False
 
-        final = self._selected_media_count()
-        self._log("info", f"Carousel selection: {final}/{count} media selected")
-        # A carousel needs >= 2 media; below that Instagram would publish a single post.
-        return final >= 2
+    def _tap_gallery_item(self, position: int) -> bool:
+        """Tap the media at `position` from the top of the gallery, 1 being the newest."""
+        return self._bring_gallery_to_top() and self._tap(CC.gallery_item_from_top_xpath(position), timeout=4)
+
+    def _bring_gallery_to_top(self, max_drags: int = 4) -> bool:
+        """True once the first row of the gallery is on screen, at least half of it."""
+        for drags in range(max_drags + 1):
+            photo = self._photo()
+            tile = photo.first(CC.gallery_camera_tile_xpath()) if photo is not None else None
+            if tile is not None and tile.bounds:
+                left, top, right, bottom = tile.bounds
+                if 2 * (bottom - top) >= right - left:
+                    return True
+            grid = photo.first(CC.gallery_grid_view_xpath()) if photo is not None else None
+            if drags < max_drags and grid is not None and grid.bounds:
+                left, top, right, bottom = grid.bounds
+                x = left + (right - left) * random.uniform(0.40, 0.60)
+                start = top + (bottom - top) * random.uniform(0.08, 0.16)
+                end = top + (bottom - top) * random.uniform(0.80, 0.90)
+                human_drag_between_raw(self.device, (int(x), int(start)), (int(x), int(end)))
+            time.sleep(0.6)
+        self._log("warning", "The top of the gallery was not reached, its media cannot be told apart")
+        return False
+
+    def _carousel_is_complete(self, count: int, timeout: float = 3.0) -> bool:
+        """True once the gallery shows the `count` newest media, and only them, numbered from the
+        oldest to the newest."""
+        expected = {position: count - position + 1 for position in range(1, count + 1)}
+        if not self._bring_gallery_to_top():
+            return False
+        deadline = time.time() + timeout
+        while True:
+            pages = self._carousel_pages()
+            if pages == expected:
+                return True
+            if time.time() > deadline:
+                shown = "not read" if pages is None else pages
+                self._log("warning", f"Carousel selection (gallery position: page) is {shown}, expected {expected}")
+                return False
+            time.sleep(0.4)
+
+    def _carousel_pages(self) -> Optional[Dict[int, int]]:
+        """The page Instagram gave each selected media, by position from the top of the gallery.
+        None: the screen was not read, or does not show that top."""
+        photo = self._photo()
+        if photo is None or not photo.exists(CC.gallery_camera_tile_xpath()):
+            return None
+        pages: Dict[int, int] = {}
+        for position, thumbnail in enumerate(photo.find(CC.gallery_items_from_top_xpath()), start=1):
+            page = CC.carousel_page_of(thumbnail.content_desc)
+            if page is not None:
+                pages[position] = page
+        return pages
 
     def _clear_gallery_selection(self, max_taps: int = 12) -> None:
-        """Deselect every currently-selected thumbnail (handles stale auto-selection).
-
-        Tapping a selected thumbnail toggles it off; we repeat until none remain so the
-        subsequent grid[1..N] taps start from a deterministic empty state."""
+        """Deselect every selected thumbnail, so that the walk starts from an empty selection."""
         for _ in range(max_taps):
-            if self._selected_media_count() == 0:
+            photo = self._photo()
+            if photo is not None and not photo.exists(CC.selected_media_xpath()):
                 return
             if not self._tap(CC.selected_media_xpath(), timeout=2):
                 return
             time.sleep(0.3)
         self._log("warning", "Could not fully clear gallery selection before carousel")
-
-    def _selected_media_count(self) -> int:
-        """Number of gallery thumbnails currently selected (content-desc based)."""
-        try:
-            return len(self.device.xpath(CC.selected_media_xpath()).all())
-        except Exception as e:
-            self._log("debug", f"selected media count failed: {e}")
-            return 0
 
     def _compose_and_share(self, caption: str, hashtags: List[str], stop_before_share: bool = False) -> dict:
         # Next-loop to the caption composer
