@@ -62,6 +62,8 @@ BRIDGE_ERROR_PHRASES: Mapping[str, str] = {
     "share_not_found": "errorPublishShareNotFound",
     "action_blocked": "errorPublishActionBlocked",
     "publish_not_committed": "errorPublishNotCommitted",
+    # Share was tapped, then Instagram was no longer on screen: it may be published, or not.
+    "publish_unverified": "errorPublishUnverified",
     "story_tray_not_found": "errorPublishStoryTrayNotFound",
     "permission_prompt_unanswered": "errorPublishPermissionPromptUnanswered",
     "information_window_unanswered": "errorPublishInformationWindowUnanswered",

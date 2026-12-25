@@ -109,7 +109,7 @@ class Click:
     def __init__(self, phone):
         self.device = phone
 
-    def _find_and_click(self, selectors, timeout=5.0, human_delay=True):
+    def _find_and_click(self, selectors, timeout=5.0, human_delay=True, keep_out=None):
         return self.device.tap_app(selectors)
 
     def _is_element_present(self, selectors, timeout=None):

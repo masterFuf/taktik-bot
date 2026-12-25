@@ -693,6 +693,10 @@ STRINGS: Dict[str, List[str]] = {
         # case, on its secondary action, the label in content-desc.
         "//*[contains(@resource-id, \"igds_headline_secondary_action_text_button\")][@content-desc=\"Not now\"]",
     ],
+    # Bare LABEL: the area above a bottom sheet, which closes it (IG 410, video editor).
+    "popup.sheet_close_labels": [
+        "Close sheet",
+    ],
     "popup.review_account_cancel_button": [
         "//android.widget.Button[@text=\"Cancel\"]",
         "//android.widget.TextView[@text=\"Cancel\"]",

@@ -322,4 +322,32 @@ class PopupSelectors:
             for label in self.information_window_acknowledgement_labels
         ]
 
+    # === Promotional sheet (Compose bottom sheet) ===
+    # Real dumps, IG 410.0.0.53.71 in English and in French, video editor: "Level up your videos
+    # with Edits", its one action "Get App" (opens the Play Store). The screen under it stays in the
+    # tree: the editor's Next is still found, exactly where that action is drawn. The sheet is
+    # closed by the area above it, a full-width button named by a label only.
+    _promo_sheet_root: str = (
+        '//*[contains(@resource-id, "compose_bottom_sheet_container")]'
+        '[.//*[contains(@resource-id, "igds_button")]]'
+    )
+
+    @property
+    def promo_sheet(self) -> str:
+        """A promotional sheet on screen: a bottom sheet that offers an action."""
+        return self._promo_sheet_root
+
+    @property
+    def promo_sheet_headline(self) -> str:
+        """Its headline, for the logs."""
+        return f'({self._promo_sheet_root}//android.widget.TextView)[1]'
+
+    @property
+    def promo_sheet_close(self) -> List[str]:
+        """What closes it without accepting its action."""
+        return [
+            f'{self._promo_sheet_root}//*[@content-desc="{label}"]'
+            for label in L("popup.sheet_close_labels")
+        ]
+
 POPUP_SELECTORS = PopupSelectors()

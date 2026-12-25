@@ -10,12 +10,16 @@ class ContentCreationSelectors:
     # === Tab de création ===
     creation_tab: str = 'com.instagram.android:id/creation_tab'
 
-    # Create "+" button: the bottom bar entry when present, otherwise the clickable
-    # ImageView at the top left of the action bar (no resource-id or content-desc on
-    # some versions). Structural target: selector-only, no coordinate.
+    # Create "+" button: the bottom bar entry when present, otherwise the button at the top
+    # left of the home header. IG 410 draws that header two ways, chosen by Instagram's servers:
+    # an unnamed clickable ImageView in `action_bar_buttons_container_left`, or a Button
+    # `action_bar_left_button` beside the Instagram logo (Pixel 3, French). The logo
+    # is required: the same place holds other buttons on other screens.
     create_button_xpaths: List[str] = field(default_factory=lambda: [
         '//*[contains(@resource-id, "creation_tab")]',
         '//*[contains(@resource-id, "action_bar_buttons_container_left")]//android.widget.ImageView[@clickable="true"]',
+        '//*[contains(@resource-id, "action_bar")][.//*[contains(@resource-id, "title_logo")]]'
+        '/*[contains(@resource-id, "action_bar_left_button")]',
     ])
     @property
     def create_button_texts(self) -> List[str]:

@@ -61,8 +61,8 @@ class SpyWorkflow(InstagramPostWorkflow):
     def _open_story_from_feed_tray(self):
         return None
 
-    def _advance_to_composer(self, max_taps: int = 3) -> bool:
-        return True
+    def _advance_to_composer(self, max_taps: int = 3):
+        return None
 
     def _fill_caption(self, text: str) -> bool:
         return True
@@ -70,13 +70,16 @@ class SpyWorkflow(InstagramPostWorkflow):
     def _dismiss_keyboard(self) -> None:
         self.back_presses += 1
 
-    def _wait_for_publish_commit(self, timeout: float = 120.0) -> bool:
+    def _wait_for_publish_commit(self, timeout: float = 120.0) -> str:
         self.publish_commit_waited = True
-        return True
+        return "shared"
 
     def _wait_for_upload_confirmation(self, *args, **kwargs) -> bool:
         self.upload_end_waited = True
         return False
+
+    def _keep_screen(self, moment: str) -> None:
+        pass
 
     def _select_carousel(self, count: int) -> bool:
         return True
