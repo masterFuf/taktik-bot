@@ -191,6 +191,10 @@ STRINGS: Dict[str, List[str]] = {
     "content_creation.reel_draft_start_new_texts": [
         "Start new video",
     ],
+    # A thumbnail selected in the gallery, followed by its page in the carousel.
+    "content_creation.selected_media_descriptions": [
+        "Selected media number",
+    ],
     "content_creation.story_publish_texts": [
         "Share",
         "Your story",

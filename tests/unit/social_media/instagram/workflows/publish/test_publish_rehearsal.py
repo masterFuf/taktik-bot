@@ -61,6 +61,9 @@ class SpyWorkflow(InstagramPostWorkflow):
     def _open_story_from_feed_tray(self):
         return None
 
+    def _show_media_whole(self) -> None:
+        pass
+
     def _advance_to_composer(self, max_taps: int = 3):
         return None
 
