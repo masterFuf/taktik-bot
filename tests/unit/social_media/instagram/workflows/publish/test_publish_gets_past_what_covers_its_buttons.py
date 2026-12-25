@@ -14,6 +14,8 @@ replayed here on its real dump, anonymized:
   covers the caption editor's "OK", the tap took a suggestion and Share never showed.
 
 Then the verdict: a screen that cannot be read, or another app in front, is not a share.
+And its wait: on a weak mobile network the upload of a reel lasted seven minutes, the bot stopped
+looking after three with the "Sharing to Reels..." snackbar still up, and gave the phone back.
 """
 
 import time
@@ -53,6 +55,7 @@ COMPOSER = _screen("ig410_en_new_reel_composer_download_nux.xml")
 HASHTAG_LIST_OVER_OK = _screen("ig410_fr_reel_caption_hashtag_list_over_ok.xml")
 HASHTAG_CLOSED = _screen("ig410_fr_reel_caption_hashtag_closed.xml")
 PENDING_ROW = _screen("ig410_en_feed_pending_post.xml")
+REELS_UPLOADING = _screen("ig410_en_reel_viewer.xml")
 
 #: Another app in front of Instagram, as `app_current()` names it.
 PLAY_STORE = "com.android.vending"
@@ -402,3 +405,51 @@ def test_an_upload_row_hidden_by_another_app_is_not_an_upload_that_ended():
             return self.xml
 
     assert _workflow(LeavesInstagram())._wait_for_upload_confirmation() is False
+
+
+class _Uploading(_Phone):
+    """The Reels tab with its upload snackbar until `ends_after` seconds, then `then` (None: the
+    phone does not answer), in front of `package`."""
+
+    def __init__(self, ends_after, then=HOME, package=PKG):
+        super().__init__(REELS_UPLOADING)
+        self.started = time.monotonic()
+        self.ends_after = ends_after
+        self.then = then
+        self.then_package = package
+
+    def elapsed(self):
+        return time.monotonic() - self.started
+
+    def dump_hierarchy(self, *_a, **_k):
+        if self.elapsed() > self.ends_after:
+            self.package, self.xml = self.then_package, self.then
+        return super().dump_hierarchy()
+
+
+def test_an_upload_still_on_screen_is_waited_for_past_three_minutes():
+    phone = _Uploading(ends_after=430)
+    said = []
+    workflow = InstagramPostWorkflow(phone, "lab", package_name=PKG, post_type="reel",
+                                     log=lambda level, message: said.append(message),
+                                     status=lambda *_a: None)
+
+    assert workflow._wait_for_upload_confirmation() is True
+    assert 430 < phone.elapsed() < 445
+    assert len([line for line in said if "still uploading" in line]) == 7
+
+
+def test_an_upload_that_never_ends_is_not_waited_for_without_end():
+    phone = _Uploading(ends_after=10 ** 6)
+
+    assert _workflow(phone)._wait_for_upload_confirmation() is False
+    assert phone.elapsed() == pytest.approx(post_workflow.UPLOAD_LONGEST_S, rel=0.05)
+
+
+@pytest.mark.parametrize("then, package", [(HOME, PLAY_STORE), (None, PKG)],
+                         ids=["another app in front", "screen not read"])
+def test_an_upload_lost_from_sight_is_not_waited_for_as_if_it_were_seen(then, package):
+    phone = _Uploading(ends_after=60, then=then, package=package)
+
+    assert _workflow(phone)._wait_for_upload_confirmation() is False
+    assert 60 + 170 < phone.elapsed() < 60 + 200

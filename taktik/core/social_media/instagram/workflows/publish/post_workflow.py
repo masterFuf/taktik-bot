@@ -64,6 +64,10 @@ from taktik.core.social_media.instagram.ui.selectors.surfaces.content_creation i
 # How long a window is given to come up over the screen that Next is about to leave.
 _EDITOR_WINDOW_WAIT_S = 3.0
 
+# How long an upload Instagram still shows is waited for: 21 MB took seven minutes on a weak mobile
+# network, and leaving before the end hands the phone to a run that restarts Instagram under it.
+UPLOAD_LONGEST_S = 1800.0
+
 
 # ---------------------------------------------------------------------------
 # IPC fallbacks
@@ -631,24 +635,33 @@ class InstagramPostWorkflow:
             time.sleep(poll_s)
         return "not_committed" if composer_open else "unseen"
 
-    def _wait_for_upload_confirmation(self, timeout: float = 180.0, poll_s: float = 2.0,
-                                      appear_s: float = 10.0) -> bool:
+    def _wait_for_upload_confirmation(self, timeout: float = UPLOAD_LONGEST_S, poll_s: float = 2.0,
+                                      appear_s: float = 10.0, lost_s: float = 180.0) -> bool:
         """Post, reel, carousel: True once Instagram's upload indicator (the feed's pending row,
-        the Reels upload snackbar) was seen, then gone, Instagram still on screen. Not seen within
-        `appear_s`, or still up at `timeout`: False, nothing proves the upload ended. Reads only."""
+        the Reels upload snackbar) was seen, then gone, Instagram still on screen. An indicator
+        still up is waited for until `timeout`. False when nothing proves the upload ended: not
+        seen within `appear_s`, gone for `lost_s` from a screen that is not Instagram's or cannot
+        be read, or still up at `timeout`. Reads only."""
         polls = max(1, int(timeout / poll_s))
         appear_polls = max(1, int(appear_s / poll_s))
-        deadline = time.monotonic() + timeout
-        seen = False
+        lost_polls = max(1, int(lost_s / poll_s))
+        polls_a_minute = max(1, int(60.0 / poll_s))
+        started = time.monotonic()
+        last_seen = None
         for index in range(polls):
             photo = self._photo()
             if photo is not None and photo.exists(CC.pending_upload_xpaths()):
-                seen = True
-            elif seen and photo is not None and not self._app_in_front_of_instagram():
+                last_seen = index
+                if index and index % polls_a_minute == 0:
+                    self._log("info", f"Instagram is still uploading after {time.monotonic() - started:.0f} s")
+            elif last_seen is None:
+                if index + 1 >= appear_polls:
+                    return False
+            elif photo is not None and not self._app_in_front_of_instagram():
                 return True
-            elif not seen and index + 1 >= appear_polls:
+            elif index - last_seen >= lost_polls:
                 return False
-            if time.monotonic() > deadline:
+            if time.monotonic() - started > timeout:
                 break
             time.sleep(poll_s)
         return False
