@@ -3,7 +3,7 @@
 Through the text provider, never the media one: `build_ai_service(...).text_completion` goes
 through `_call_model`, which retries an upstream rate limit and reports the cost as `ai_spend` on
 the IPC it is given (the bridge hands its stdout; the CLI none). The model is the service's
-generation model, the policy's for the key's provider: a slug frozen here would survive the next
+direct-message model, the policy's for the key's provider: a slug frozen here would survive the next
 migration and then die silently, which already happened once in the bridge this came from.
 """
 
@@ -43,7 +43,7 @@ def generate_outreach_message(username: str, ai_prompt: str, credential: AICrede
         service = factory.build_ai_service(api_key=credential.api_key, provider=credential.provider, ipc=ipc)
         result = service.text_completion(
             SYSTEM_PROMPT, user_prompt, temperature=0.8, max_tokens=200,
-            model=service.model_generation, label=f"tiktok_dm_outreach @{username}", kind=AI_SPEND_DM,
+            model=service.model_dm, label=f"tiktok_dm_outreach @{username}", kind=AI_SPEND_DM,
         )
     except Exception as e:
         logger.error(f"AI message generation failed for @{username}: {e}")

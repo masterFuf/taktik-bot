@@ -38,14 +38,14 @@ Instructions spécifiques:
 
 Le message doit être unique et personnalisé. Réponds uniquement avec le texte du message."""
 
-        # The model is the service's generation model (the policy's, for this provider), never
+        # The model is the service's direct-message model (the policy's, for this provider), never
         # hardcoded here: a slug frozen in a bridge survives the migrations and then dies
         # silently, which already happened once when a retired model stayed here while every
         # other call site had moved.
         service = build_ai_service(api_key=credential.api_key, provider=credential.provider, ipc=ipc)
         result = service.text_completion(
             system_prompt, user_prompt, temperature=0.8, max_tokens=200,
-            model=service.model_generation, label=f"cold_dm @{username}", kind=AI_SPEND_DM,
+            model=service.model_dm, label=f"cold_dm @{username}", kind=AI_SPEND_DM,
         )
     except Exception as e:
         logger.error(f"AI message generation failed for @{username}: {e}")
