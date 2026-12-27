@@ -36,8 +36,28 @@ def test_each_task_runs_on_the_model_its_measure_chose():
     """Qwen 4 replaced Particle-1 for the classification only (5 000 real profiles, 2026-12-13)."""
     assert policy.MODEL_CLASSIFICATION == "qwen/qwen4-35b-a3b"
     assert policy.MODEL_GENERATION == "qwen/qwen3.7-flash"
+    assert policy.MODEL_DM == "openai/gpt-6-luna"
     assert policy.MODEL_ANALYSIS == "google/gemini-3.1-flash-lite"
     assert policy.ANTHROPIC_MODEL == policy.MODELS_BY_TASK[policy.TASK_CLASSIFICATION][policy.PROVIDER_ANTHROPIC]
+
+
+def test_a_direct_message_has_its_own_model_at_each_provider():
+    assert policy.TASK_DM in policy.AI_TASKS
+    assert policy.MODELS_BY_TASK[policy.TASK_DM] == {
+        policy.PROVIDER_OPENROUTER: policy.MODEL_DM,
+        policy.PROVIDER_ANTHROPIC: policy.ANTHROPIC_MODEL,
+    }
+    assert policy.MODEL_STATUS_BY_TASK[policy.TASK_DM] == {
+        policy.PROVIDER_OPENROUTER: policy.MODEL_MEASURED,
+        policy.PROVIDER_ANTHROPIC: policy.MODEL_PROPOSED,
+    }
+
+
+def test_a_direct_message_goes_to_the_backend_it_was_measured_on_and_to_no_other():
+    """A private message is somebody else's words: only a backend that keeps none of them reads it."""
+    assert policy.PROVIDER_PREFERENCE_BY_MODEL[policy.MODEL_DM] == {
+        "only": ["openai"], "data_collection": "deny", "zdr": True, "allow_fallbacks": False,
+    }
 
 
 def test_only_the_classification_at_openrouter_has_a_fallback():
@@ -50,12 +70,13 @@ def test_only_the_classification_at_openrouter_has_a_fallback():
 def test_a_pinned_model_serves_only_tasks_with_a_fallback_model_and_no_fallback_is_pinned():
     """A pin without a fallback model behind it would fail every call of a run the day its backends do.
 
-    Except for a task that runs on its measured model or not at all (`MEASURED_MODEL_REQUIRED_TASKS`, the
-    two locks of a comment): a fallback would be a model nobody measured for it, and its failure is a post
-    left without comment, never a run that fails."""
+    Except where a model nobody measured would write to a person: the two locks of a comment
+    (`MEASURED_MODEL_REQUIRED_TASKS`) and a direct message. Their failure is a post left without comment or
+    a message not written, never a run that fails."""
+    never_moves = (*policy.MEASURED_MODEL_REQUIRED_TASKS, policy.TASK_DM)
     assert policy.MODEL_CLASSIFICATION in policy.PROVIDER_PREFERENCE_BY_MODEL
     for task, by_provider in policy.MODELS_BY_TASK.items():
-        if task in policy.MEASURED_MODEL_REQUIRED_TASKS:
+        if task in never_moves:
             assert not policy.FALLBACK_MODELS_BY_TASK.get(task), task
             continue
         if by_provider[policy.PROVIDER_OPENROUTER] in policy.PROVIDER_PREFERENCE_BY_MODEL:

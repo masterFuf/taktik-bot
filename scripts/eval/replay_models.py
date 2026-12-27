@@ -304,6 +304,7 @@ def service_on(model: str, credential: AICredential, spend: SpendCapture, taxono
     # A bench measures the model it names: the task's fallback answering in its place would be scored as that model.
     service.fallback_classification = None
     service.model_generation = model
+    service.model_dm = model
     # Both locks of a comment on the model named; the bench is how a model gets measured on them.
     service.model_comment_decision = model
     service.model_comment_writing = model

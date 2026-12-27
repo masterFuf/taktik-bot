@@ -7,7 +7,13 @@ of imports.
 """
 
 # Models by task. Each task keeps its own constant, so one can move on its own measurement.
-MODEL_GENERATION = "qwen/qwen3.7-flash"  # reply in a thread / DM / persona / scheduler
+MODEL_GENERATION = "qwen/qwen3.7-flash"  # reply in a thread / persona / scheduler
+# Every private message: the reply to a DM, the welcome, the cold DM. Benched on 2026-12-13 against three other
+# models, blind: under an instruction that forbids stating what the profile and the conversation do not say, it
+# invented nothing in 149 replies, where the generation model did in 16.7 % of its own. Without that instruction
+# it invents too (20.8 %): the model alone is not the fix. 120 micro-dollars a message, none of its answers cut
+# under the 200 and 220 tokens the callers ask for.
+MODEL_DM = "openai/gpt-6-luna"
 # Classify a profile from its screenshot. Benched on 5 000 real profiles, with the production prompt
 # and inputs, against the classification Particle-1 had stored for each: same category 86.3 %, same
 # sub-niche 70.8 %; on 60 disagreements judged blind, right 22 times against 21 for Particle-1; median
@@ -65,12 +71,17 @@ PROVIDER_PREFERENCE = {
 # A model held to the backends it was measured on, in place of the preference above. Another backend
 # serves the same weights at another precision (int4, fp4, fp8...), which is a model nobody measured.
 # Pinned with no fallback: when none of them answers, OpenRouter refuses with 404, which moves the
-# call to the task's fallback model (below), never to an unmeasured backend. Qwen 4 on its 5 000
-# profiles: Darkbloom (int4) served 4 983 calls, Chutes (fp4) 17. The comment decision is the same model
+# call to the task's fallback model (below) if it has one, never to an unmeasured backend. Qwen 4 on its
+# 5 000 profiles: Darkbloom (int4) served 4 983 calls, Chutes (fp4) 17. The comment decision is the same model
 # (MODEL_COMMENT_DECISION) and takes this pin with it: its own bench was served by Darkbloom on 270 calls
 # of 272 and Chutes on 2. One entry per model, so a model never has two pins.
+#
+# A direct message carries somebody's private words: its model is held to the one backend it was measured on
+# (`only`), which must neither train on them (`data_collection`) nor keep them (`zdr`). It has no fallback
+# model: a message that cannot be written under these terms is not written.
 PROVIDER_PREFERENCE_BY_MODEL = {
     MODEL_CLASSIFICATION: {"order": ["darkbloom", "chutes"], "allow_fallbacks": False},
+    MODEL_DM: {"only": ["openai"], "data_collection": "deny", "zdr": True, "allow_fallbacks": False},
 }
 
 # ------------------------------------------------------------------------------- providers
@@ -85,14 +96,17 @@ AI_PROVIDERS = (PROVIDER_OPENROUTER, PROVIDER_ANTHROPIC)
 RUN_PROVIDER_ORDER = (PROVIDER_OPENROUTER, PROVIDER_ANTHROPIC)
 
 # The engine's model roles; the comments of the models above say which call takes which.
-TASK_GENERATION = "generation"              # reply in a thread / DM / persona / scheduler
+TASK_GENERATION = "generation"              # reply in a thread / persona / scheduler
+TASK_DM = "dm"                              # write a private message: reply, welcome, cold DM
 TASK_CLASSIFICATION = "classification"      # classify a profile from its screenshot
 TASK_ANALYSIS = "analysis"                  # describe a post
 TASK_COMMENT_DECISION = "comment_decision"  # decide whether to comment a post, seeing it
 TASK_COMMENT_WRITING = "comment_writing"    # write that comment, seeing the post
-AI_TASKS = (TASK_GENERATION, TASK_CLASSIFICATION, TASK_ANALYSIS, TASK_COMMENT_DECISION, TASK_COMMENT_WRITING)
+AI_TASKS = (
+    TASK_GENERATION, TASK_DM, TASK_CLASSIFICATION, TASK_ANALYSIS, TASK_COMMENT_DECISION, TASK_COMMENT_WRITING,
+)
 
-# How a model stands for a task: benched by TAKTIK on real profiles, posts or comments, or put
+# How a model stands for a task: benched by TAKTIK on real profiles, posts, comments or messages, or put
 # there by TAKTIK without a bench yet (the desktop shows it as proposed, not yet measured).
 MODEL_MEASURED = "measured"
 MODEL_PROPOSED = "proposed"
@@ -103,6 +117,7 @@ ANTHROPIC_MODEL = "claude-haiku-5-5"
 
 MODELS_BY_TASK = {
     TASK_GENERATION: {PROVIDER_OPENROUTER: MODEL_GENERATION, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
+    TASK_DM: {PROVIDER_OPENROUTER: MODEL_DM, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
     TASK_CLASSIFICATION: {PROVIDER_OPENROUTER: MODEL_CLASSIFICATION, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
     TASK_ANALYSIS: {PROVIDER_OPENROUTER: MODEL_ANALYSIS, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
     TASK_COMMENT_DECISION: {PROVIDER_OPENROUTER: MODEL_COMMENT_DECISION, PROVIDER_ANTHROPIC: ANTHROPIC_MODEL},
@@ -110,6 +125,7 @@ MODELS_BY_TASK = {
 }
 MODEL_STATUS_BY_TASK = {
     TASK_GENERATION: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
+    TASK_DM: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
     TASK_CLASSIFICATION: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
     TASK_ANALYSIS: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},
     TASK_COMMENT_DECISION: {PROVIDER_OPENROUTER: MODEL_MEASURED, PROVIDER_ANTHROPIC: MODEL_PROPOSED},

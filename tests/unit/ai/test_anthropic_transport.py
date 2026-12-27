@@ -128,6 +128,7 @@ def test_every_task_runs_on_the_anthropic_model_of_the_policy(provider):
     service = _service()
 
     assert service.model_generation == service.model_classification == service.model_analysis == ANTHROPIC_MODEL
+    assert service.model_dm == ANTHROPIC_MODEL
     assert service.model_generation != MODEL_GENERATION
 
 

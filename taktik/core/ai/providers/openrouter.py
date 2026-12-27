@@ -59,6 +59,7 @@ from ..openrouter_policy import (
     TASK_CLASSIFICATION,
     TASK_COMMENT_DECISION,
     TASK_COMMENT_WRITING,
+    TASK_DM,
     TASK_GENERATION,
 )
 from ..credential import check_key_for
@@ -88,12 +89,12 @@ from .transport import COST_BILLED, ModelCall, ModelTransport, post_json, refusa
 # answer or of our total deadline; it moves on the first rate limit, without the waits; and its one
 # request carries one `reasoning` for both models, when each model accepts its own form.
 #
-# MODEL_GENERATION: comment / DM / persona / scheduler.
+# MODEL_GENERATION: comment / persona / scheduler. The private messages left it for their own model (MODEL_DM).
 # Switched from gemini-3-flash on 2026-09-10, after the determiner check made it safe.
 # The measurement, on 1 370 generated comments: 477 -> 28 uSD each, and the ONE class of
 # mistake this model makes that the other did not -- a determiner disagreeing with its
 # noun -- is caught by `ai/agreement.py` against a lexicon two independent authorities
-# agree on. At 200 accounts with DM conversations that is 60 $/month against 3,50 $.
+# agree on.
 # What is NOT solved and is the reason to keep watching: compound nouns ("le face a face"),
 # and every word the lexicon does not yet cover. Read a run before trusting a number.
 # Back-compat aliases for the few `import DEFAULT_*` sites; both resolve to the analysis model.
@@ -139,6 +140,8 @@ VISION_IMAGE_MAX_EDGE = 768
 # MODEL, and OpenRouter answers a pin it cannot serve with a 404 (checked on 2026-12-13 with a slug
 # that does not exist and with a provider that does not host the model), which moves the call to
 # that fallback at once. The fallback model is not pinned: the pin is looked up by the model called.
+# Where a person reads the answer (the locks of a comment, a direct message) there is no fallback on
+# purpose: the comment or the message is not written.
 #
 # RATE_LIMIT_BACKOFF_SECONDS: waits before retrying a transient failure. Two, growing: the
 # upstream says "retry shortly", and a burst typically clears within seconds.
@@ -367,6 +370,8 @@ class AIService(CommentGenerationMixin):
         # analysis model as `vision_model`).
         self.model_analysis = MODELS_BY_TASK[TASK_ANALYSIS][provider]
         self.model_generation = MODELS_BY_TASK[TASK_GENERATION][provider]
+        # Every private message, whoever asks for it (`cold_dm/ai.py`, `cold_dm/outreach_message.py`).
+        self.model_dm = MODELS_BY_TASK[TASK_DM][provider]
         # The profile classifier — see MODEL_CLASSIFICATION for why it is not model_analysis.
         self.model_classification = MODELS_BY_TASK[TASK_CLASSIFICATION][provider]
         # Who takes its call when it did not respond; None where the policy declares no one.
