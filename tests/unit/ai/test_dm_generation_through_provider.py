@@ -3,8 +3,9 @@
 The Instagram Cold DM and the TikTok DM outreach used to build their own
 `urlopen` request. Their cost never reached `ai_spend`, the session's only cost
 ledger, and the provider's rate-limit retry did not cover them. They now
-call `build_ai_service(...).text_completion`, which goes through `_call_model`. Same prompt, same model,
-same temperature, same token budget, same 30 s socket timeout.
+call `build_ai_service(...).text_completion`, which goes through `_call_model`. Same prompt,
+same temperature, same token budget, same 30 s socket timeout. Their model is the one of the direct
+messages (`TASK_DM`), held to the backend it was measured on.
 """
 
 import io
@@ -15,8 +16,8 @@ import urllib.request
 import pytest
 
 from taktik.core.ai.credential import AICredential
+from taktik.core.ai.openrouter_policy import MODEL_DM, PROVIDER_PREFERENCE_BY_MODEL
 from taktik.core.ai.providers import openrouter as provider
-from taktik.core.ai.providers.openrouter import MODEL_GENERATION
 from unit.paths import CORE
 
 # The prompts, to the accent: the first L2 repair of the night was precisely these strings.
@@ -85,7 +86,7 @@ KEY = AICredential(provider="openrouter", api_key="key")
 def _answer(text, cost=0.00021):
     return {
         "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
-        "model": MODEL_GENERATION,
+        "model": MODEL_DM,
         "usage": {"prompt_tokens": 120, "completion_tokens": 20, "cost": cost},
     }
 
@@ -131,7 +132,7 @@ def test_cold_dm_goes_through_the_provider_and_reports_its_cost(http):
     body = calls[0]["body"]
     assert calls[0]["url"] == provider.OPENROUTER_API_URL
     assert calls[0]["timeout"] == 30
-    assert body["model"] == MODEL_GENERATION
+    assert body["model"] == MODEL_DM
     assert body["temperature"] == 0.8
     assert body["max_tokens"] == 200
     assert body["messages"] == [
@@ -142,7 +143,7 @@ def test_cold_dm_goes_through_the_provider_and_reports_its_cost(http):
     # spends the whole 200-token budget thinking and answers nothing), and the cost breakdown.
     assert body["reasoning"] == {"enabled": False}
     assert body["usage"] == {"include": True}
-    assert ipc.spend == [{"cost_usd": 0.00021, "model": MODEL_GENERATION,
+    assert ipc.spend == [{"cost_usd": 0.00021, "model": MODEL_DM,
                           "label": "cold_dm @lea", "kind": "dm"}]
 
 
@@ -181,7 +182,7 @@ def test_tiktok_outreach_goes_through_the_provider_and_reports_its_cost(http):
     assert generate_outreach_message("tom", "Talk about skate", KEY, ipc=ipc) == "Hello from TikTok"
     body = calls[0]["body"]
     assert calls[0]["timeout"] == 30
-    assert body["model"] == MODEL_GENERATION
+    assert body["model"] == MODEL_DM
     assert body["temperature"] == 0.8
     assert body["max_tokens"] == 200
     assert body["messages"] == [
@@ -219,6 +220,27 @@ def test_tiktok_outreach_returns_empty_on_failure(http):
     assert generate_outreach_message("tom", "x", KEY, ipc=_RecordingIpc()) == ""
 
 
+# ---------------------------------------------------------------- who reads the message
+
+
+@pytest.mark.parametrize("generate", ["instagram", "tiktok"])
+def test_a_dm_goes_to_its_measured_backend_and_never_to_another_model(http, generate):
+    """404 is OpenRouter's answer when no backend fits the pin: nothing was sent, and nothing else is tried."""
+    from taktik.core.social_media.instagram.workflows.cold_dm.ai import generate_ai_message
+    from taktik.core.social_media.tiktok.workflows.cold_dm.outreach_message import generate_outreach_message
+
+    calls, answers = http
+    answers.extend([
+        urllib.error.HTTPError(provider.OPENROUTER_API_URL, 404, "no endpoint", {}, io.BytesIO(b"no endpoint")),
+        _answer("never read"),
+    ])
+    write = generate_ai_message if generate == "instagram" else generate_outreach_message
+
+    assert write("lea", "x", KEY, ipc=_RecordingIpc()) == ""
+    assert [call["body"]["model"] for call in calls] == [MODEL_DM]
+    assert calls[0]["body"]["provider"] == PROVIDER_PREFERENCE_BY_MODEL[MODEL_DM]
+
+
 # ---------------------------------------------------------------- one door
 
 
@@ -253,7 +275,7 @@ def test_no_module_calls_anthropic_outside_its_transport():
 @pytest.mark.parametrize("generate", ["instagram", "tiktok"])
 def test_an_anthropic_key_writes_the_dm_with_claude_through_the_messages_api(http, generate):
     """The run's key is Anthropic's: the DM is written by the policy's Claude model, at Anthropic,
-    never by the OpenRouter generation model sent to the wrong provider."""
+    never by the OpenRouter model sent to the wrong provider."""
     from taktik.core.ai.openrouter_policy import ANTHROPIC_MODEL
     from taktik.core.ai.providers.anthropic import ANTHROPIC_API_URL
     from taktik.core.social_media.instagram.workflows.cold_dm.ai import generate_ai_message

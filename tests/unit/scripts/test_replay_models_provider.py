@@ -34,6 +34,7 @@ def test_every_task_of_the_replayed_service_runs_on_the_candidate(bench):
 
     assert service.provider == "anthropic"
     assert service.model_classification == service.model_analysis == service.model_generation == "claude-sonnet-5-5"
+    assert service.model_dm == "claude-sonnet-5-5"
     assert service.model_comment_decision == service.model_comment_writing == "claude-sonnet-5-5"
     assert service.comment_models_measured is True, "the bench measures the comment models it names"
 

@@ -250,13 +250,15 @@ def test_an_answer_that_is_not_json_is_not_a_model_that_did_not_respond(monkeypa
 
 
 def test_no_other_task_ever_moves(monkeypatch, shot):
-    """Generation and the comment locks write to real people, the analysis feeds them: none changes
-    author on a failure."""
+    """Generation, the direct messages and the comment locks write to real people, the analysis feeds them:
+    none changes author on a failure."""
     generation = policy.MODEL_GENERATION
+    dm = policy.MODEL_DM
     analysis = policy.MODEL_ANALYSIS
     decision = policy.MODEL_COMMENT_DECISION
     network = _Network(monkeypatch, {
         generation: [_refusal(404)],
+        dm: [_refusal(404)],
         analysis: [_refusal(404)],
         decision: [_refusal(404)],
         PRIMARY: [_refusal(404)],
@@ -267,11 +269,12 @@ def test_no_other_task_ever_moves(monkeypatch, shot):
     service.generate_smart_comment("someone", post_screenshot_path=shot, niche="food")
     service.analyze_post(screenshot_path=shot)
     service.text_completion("s", "u", model=service.model_generation)
+    service.text_completion("s", "u", model=service.model_dm)
     service.vision_completion("s", "u", shot, model=service.model_classification)
     service.classify_following_usernames_batch(["someone"])
 
     assert FALLBACK not in network.models
-    assert {generation, analysis, decision} <= set(network.models)
+    assert {generation, dm, analysis, decision} <= set(network.models)
 
 
 def test_a_provider_with_no_declared_fallback_stays_on_its_model():
